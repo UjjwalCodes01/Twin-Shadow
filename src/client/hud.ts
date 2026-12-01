@@ -26,11 +26,11 @@ export type SubmitOutcome = { ok: true; submission: Submission } | { ok: false; 
 export type HudOptions = {
   /** The player's stored result for this puzzle, if they already submitted. */
   submission: Submission | null;
-  /** Why Submit is switched off for this game (logged out, debug puzzle), or null. */
+  /** Why Submit is switched off for this game (logged out, the warm-up, a puzzle being made), or null. */
   submitBlocked: string | null;
   /** Sends the sculpture to the server. Never throws. */
   submit: (blocks: string[]) => Promise<SubmitOutcome>;
-  /** Opens the result card, or null for a game that has no results (a debug puzzle). */
+  /** Opens the result card, or null for a game that has no results (the warm-up, a puzzle being made or tried). */
   openResult: (() => void) | null;
   /** True for the warm-up: there is nothing to submit, so the button is not shown at all. */
   practice?: boolean;

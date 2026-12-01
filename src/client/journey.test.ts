@@ -177,7 +177,7 @@ describe('gallery viewing mode', () => {
   });
 });
 
-describe('a debug puzzle', () => {
+describe('anything but the post`s own puzzle', () => {
   it('has a tracker that sends nothing', () => {
     const { sent } = fresh();
     NO_JOURNEY.submitted(3);

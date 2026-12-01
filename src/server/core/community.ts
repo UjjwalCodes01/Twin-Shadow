@@ -285,8 +285,6 @@ export const reviewPuzzle = async (id: string, decision: ReviewDecision, now: nu
 
 // --- The community queue ---------------------------------------------------------
 
-export const approvedCount = (): Promise<number> => redis.zCard(KEYS.communityApprovedOrder);
-
 /**
  * Takes the approved puzzle that has waited longest, for a post, or null when
  * there is none. Of two calls at once, each gets a different puzzle.

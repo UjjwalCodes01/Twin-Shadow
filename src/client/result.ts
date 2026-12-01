@@ -88,9 +88,6 @@ export const makerSolversText = (solvers: number): string => {
   return solvers === 1 ? '1 player has solved it' : `${solvers} players have solved it`;
 };
 
-/** Whether a result is the maker's view of their puzzle: it has no rank, because a maker is never ranked. */
-export const isMakerResult = (result: Result | MakerResult): boolean => !('rank' in result);
-
 export const JOIN_PROMPT_TEXT = 'Join the community for daily puzzles.';
 export const JOIN_FAILED_TEXT = "Couldn't join. Try again.";
 /** Said when Reddit will not let the game join for the player: trying again cannot help, so another way is offered. */

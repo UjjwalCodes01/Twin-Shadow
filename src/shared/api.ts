@@ -23,8 +23,6 @@ export type PuzzleResponse = {
   canSubmit: boolean;
   /** The caller's stored result for this post, if they already submitted. */
   submission: Submission | null;
-  /** True only in the app's dev subreddit. Unlocks the temporary debug states. */
-  debug: boolean;
   /** What a first-time player has still to be shown. Both true for a logged-out visitor. */
   onboarding: Onboarding;
   /** The N in the post's title, "Twin Shadows #N". */
@@ -99,8 +97,6 @@ export type ReviewResponse =
   | { status: 'ok'; waiting: number; position: number; puzzle: ReviewPuzzle | null }
   | { status: 'refused'; message: string };
 
-/** Body of POST /api/sound: what the device's sound set-up said when the first sound of a session was played. */
-export type SoundReport = { state: string };
 
 /** Body of POST /api/prefs. */
 export type PrefsRequest = { muted: boolean };
@@ -288,16 +284,6 @@ export type GalleryResponse =
   | { status: 'ok'; gallery: Gallery }
   | { status: 'not-submitted'; message: string };
 
-/**
- * TEMPORARY: response of GET /api/debug/puzzle/:number, which exists only in
- * the app's dev subreddit.
- */
-export type DebugPuzzleResponse = {
-  puzzle: Puzzle;
-  /** How many puzzles the queue holds. */
-  count: number;
-};
-
 /** Largest board edge the client will draw. */
 export const MAX_BOARD_EDGE = 8;
 
@@ -403,8 +389,8 @@ const parseOnboarding = (value: unknown): Onboarding | null => {
 
 export const parsePuzzleResponse = (value: unknown): PuzzleResponse | null => {
   if (!isRecord(value)) return null;
-  const { debug, canSubmit } = value;
-  if (typeof debug !== 'boolean' || typeof canSubmit !== 'boolean') return null;
+  const { canSubmit } = value;
+  if (typeof canSubmit !== 'boolean') return null;
   const puzzle = parsePuzzle(value.puzzle);
   if (!puzzle) return null;
   const onboarding = parseOnboarding(value.onboarding);
@@ -414,7 +400,7 @@ export const parsePuzzleResponse = (value: unknown): PuzzleResponse | null => {
   if (typeof yours !== 'boolean' || typeof muted !== 'boolean') return null;
   const community = parseCommunityStatus(value.community);
   if (!community) return null;
-  const rest = { puzzle, canSubmit, debug, onboarding, post, maker, yours, community, muted };
+  const rest = { puzzle, canSubmit, onboarding, post, maker, yours, community, muted };
   if (value.submission === null) return { ...rest, submission: null };
   const submission = parseSubmission(value.submission);
   return submission ? { ...rest, submission } : null;
@@ -474,11 +460,6 @@ export const parseReviewResponse = (value: unknown): ReviewResponse | null => {
   return puzzle && position >= 1 ? { status: 'ok', waiting, position, puzzle } : null;
 };
 
-/** The state is only ever logged, so it is kept short and to plain letters. */
-export const parseSoundReport = (value: unknown): SoundReport | null =>
-  isRecord(value) && typeof value.state === 'string' && /^[a-z-]{1,16}$/.test(value.state)
-    ? { state: value.state }
-    : null;
 
 export const parsePrefsRequest = (value: unknown): PrefsRequest | null =>
   isRecord(value) && typeof value.muted === 'boolean' ? { muted: value.muted } : null;
@@ -666,10 +647,4 @@ export const parseGalleryResponse = (value: unknown): GalleryResponse | null => 
     parsed.push(row);
   }
   return { status: 'ok', gallery: { sort, page, pages, total, entries: parsed } };
-};
-
-export const parseDebugPuzzleResponse = (value: unknown): DebugPuzzleResponse | null => {
-  if (!isRecord(value) || !isCount(value.count)) return null;
-  const puzzle = parsePuzzle(value.puzzle);
-  return puzzle ? { puzzle, count: value.count } : null;
 };

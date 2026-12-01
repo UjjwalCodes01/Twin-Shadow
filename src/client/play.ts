@@ -6,7 +6,6 @@
 
 import { showToast } from '@devvit/web/client';
 import {
-  parseDebugPuzzleResponse,
   parsePuzzleResponse,
   parseSubmitResponse,
   type Onboarding,
@@ -19,7 +18,6 @@ import { diffShadow, isSolved, parseSilhouette, projectFront, projectSide } from
 import { TEST_PUZZLE, TEST_SOLUTION, type Puzzle } from '../shared/puzzle';
 import { createCommunityBar } from './communityBar';
 import type { CommunityUi } from './communityUi';
-import { DEBUG_STATES, debugSetup } from './debug';
 import type { GalleryHandle } from './gallery';
 import { createHintBar } from './hintBar';
 import { createHints, HINT_TEXT, SOLVE_HINT_TEXT, WARMUP_DONE_LABEL } from './hints';
@@ -28,7 +26,7 @@ import { attachInput } from './input';
 import { journeys, NO_JOURNEY } from './journey';
 import { PUZZLE_URL, retryButton, setLoadState } from './loadState';
 import { makerBoard } from './maker';
-import { prefersReducedMotion, setMotionClock } from './motion';
+import { prefersReducedMotion } from './motion';
 import type { ResultCard } from './result';
 import { createScene, type SceneHandle } from './scene';
 import { createSounds, soundForChange, type BoardMoment } from './sound';
@@ -38,7 +36,6 @@ import { afterEvent, needsSolveHint, needsWarmup, readRemembered, remember } fro
 
 const SUBMIT_URL = '/api/submit';
 const PREFS_URL = '/api/prefs';
-const SOUND_URL = '/api/sound';
 /** How long after a board's first frame the rest of the game is fetched in the background. */
 const LATER_DELAY_MS = 400;
 
@@ -51,7 +48,7 @@ type GameOptions = {
   submission?: Submission | null;
   /** Why Submit is off for this game, or null when it is allowed. */
   submitBlocked?: string | null;
-  /** True for the post's own puzzle, which has results. A debug puzzle has none. */
+  /** True for the post's own puzzle, which has results. The warm-up, a puzzle being made and one being tried have none. */
   results?: boolean;
   /** True for the warm-up: the test puzzle with hints, never submitted or scored. */
   warmup?: boolean;
@@ -156,7 +153,7 @@ const rememberEvent = (event: OnboardingEvent): void => {
   remember(event);
 };
 
-/** True while the board holds the day's own puzzle, and not the warm-up, a puzzle being made or a debug state. */
+/** True while the board holds the day's own puzzle, and not the warm-up, a puzzle being made or one being tried. */
 let onDay = false;
 /** The store of the day's puzzle while it is on the board: maker mode borrows it and gives it back. */
 let dayStore: Store | null = null;
@@ -261,16 +258,7 @@ howButton.addEventListener('click', openHelp);
 // is remembered on this device and, for a logged-in player, on the server.
 
 const MUTED_STORAGE_KEY = 'twin-shadows.muted';
-// The first sound of a session leaves one line in the server's log, so it can
-// be seen there that sound really starts on players' devices. In the
-// background, and a failure changes nothing.
-const sounds = createSounds((state) => {
-  void fetch(SOUND_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ state }),
-  }).catch(() => {});
-});
+const sounds = createSounds();
 const soundButton = element('sound-toggle');
 /** How long after a block is placed it lands: when its knock is heard. Nothing drops with reduced motion. */
 const KNOCK_DELAY_MS = prefersReducedMotion() ? 0 : THEME.motion.drop.fallMs;
@@ -433,13 +421,13 @@ const startGame = (puzzle: Puzzle, options: GameOptions = {}): void => {
   // A puzzle is only ever made from the cards that hold the checklist, so they are loaded by now.
   const stopMaker = options.maker && communityUi ? communityUi.runMaker(store, options.maker) : (): void => {};
   soundButton.hidden = false;
-  // Journey telemetry watches the post's own puzzle only, never a debug one.
+  // Journey telemetry watches the post's own puzzle only.
   const journey = options.results
     ? journeys.track(store, puzzle, { submitted: Boolean(options.submission) })
     : NO_JOURNEY;
   // The result card and the gallery lead to each other, so each gets a way to
   // open the other. They are made the first time the card is wanted, for the
-  // post's own puzzle only: a debug puzzle has neither.
+  // post's own puzzle only: nothing else on the board has either.
   let stopped = false;
   let cards: { card: ResultCard; gallery: GalleryHandle } | null = null;
   let making: Promise<void> | null = null;
@@ -481,7 +469,7 @@ const startGame = (puzzle: Puzzle, options: GameOptions = {}): void => {
     });
   };
   // The app is ready once a board a player can use has been drawn: the day's
-  // puzzle or the warm-up, never a debug state. Registered after the scene
+  // puzzle or the warm-up. Registered after the scene
   // asked for its first frame, so this runs once that frame has been drawn.
   if (options.results || options.warmup) requestAnimationFrame(() => journeys.boardDrawn());
 
@@ -549,107 +537,6 @@ const startGame = (puzzle: Puzzle, options: GameOptions = {}): void => {
   else requestAnimationFrame(() => window.setTimeout(fetchLaterAhead, LATER_DELAY_MS));
 };
 
-// --- TEMPORARY debug states -------------------------------------------------
-// Offered when the server says this is the app's dev subreddit, or when a
-// local build is opened with ?debug=1&state=empty|solution|broken|big&rot=0..3.
-// To remove: delete this block, debug.ts, #debug-bar in game.html and
-// game.css, and the `debug` field of PuzzleResponse with its server check.
-// A debug puzzle is not the post's puzzle, so it can never be submitted.
-const DEBUG_SUBMIT_BLOCKED = 'Debug puzzle: submit is off';
-
-const loadDebugState = (state: string | null, rotation = 0): void => {
-  const setup = debugSetup(state);
-  startGame(setup.puzzle, { blocks: setup.blocks, rotation, submitBlocked: DEBUG_SUBMIT_BLOCKED });
-};
-
-// Steps through the generated queue with the dev-only endpoint.
-let queueNumber = 0;
-const loadQueuePuzzle = async (number: number, label: HTMLElement): Promise<void> => {
-  try {
-    const response = await fetch(`/api/debug/puzzle/${number}`);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const body: unknown = await response.json();
-    const parsed = parseDebugPuzzleResponse(body);
-    if (!parsed) throw new Error('Response is not a valid puzzle');
-    const { puzzle, count } = parsed;
-    queueNumber = puzzle.number;
-    startGame(puzzle, { submitBlocked: DEBUG_SUBMIT_BLOCKED });
-    label.textContent = `#${puzzle.number}/${count} tier ${puzzle.tier} par ${puzzle.par}`;
-  } catch (error) {
-    console.error(`Could not load puzzle ${number}:`, error);
-    label.textContent = `#${number} unavailable`;
-  }
-};
-
-const showDebugBar = (): void => {
-  const bar = element('debug-bar');
-  if (!bar.hidden) return;
-  bar.hidden = false;
-  const addButton = (parent: HTMLElement, text: string, action: () => void): void => {
-    const debugButton = document.createElement('button');
-    debugButton.type = 'button';
-    debugButton.textContent = text;
-    debugButton.addEventListener('click', action);
-    parent.append(debugButton);
-  };
-  // "post" goes back to the puzzle this post really holds.
-  addButton(bar, 'post', () => void loadPostPuzzle());
-  for (const state of DEBUG_STATES) addButton(bar, state, () => loadDebugState(state));
-
-  // Second row: step through the generated queue.
-  const queueRow = document.createElement('div');
-  queueRow.className = 'debug-queue';
-  const label = document.createElement('span');
-  label.className = 'debug-label';
-  label.textContent = 'queue';
-  addButton(queueRow, 'prev', () => void loadQueuePuzzle(Math.max(queueNumber - 1, 1), label));
-  queueRow.append(label);
-  addButton(queueRow, 'next', () => void loadQueuePuzzle(queueNumber + 1, label));
-  bar.append(queueRow);
-
-  // Third row: place a pasted list of blocks ("3,0,0 3,1,0 ...") on the
-  // current board, so a tester can reach a solved board without building it
-  // tap by tap. The store applies the usual rules to each block.
-  const blocksRow = document.createElement('div');
-  blocksRow.className = 'debug-queue';
-  const blocksInput = document.createElement('input');
-  blocksInput.type = 'text';
-  blocksInput.className = 'debug-blocks';
-  blocksInput.placeholder = 'blocks: 0,0,0 1,0,0';
-  blocksInput.setAttribute('aria-label', 'Blocks to place');
-  blocksRow.append(blocksInput);
-  addButton(blocksRow, 'place', () => {
-    const keys = blocksInput.value.match(/\d+,\d+,\d+/g) ?? [];
-    const placed = keys.filter((key) => game?.store.add(key) === true).length;
-    blocksInput.value = '';
-    blocksInput.placeholder = `placed ${placed} of ${keys.length}`;
-  });
-  bar.append(blocksRow);
-
-  Object.assign(window, {
-    twinShadowsDebug: {
-      load: loadDebugState,
-      render: () => game?.scene.renderNow(),
-      // The warm-up on demand, and a way to make this device forget it has been had.
-      warmup: startWarmup,
-      forget: () => {
-        remembered = { warmup: false, solveHint: false };
-        try {
-          localStorage.removeItem('twin-shadows.onboarding');
-        } catch {
-          // Nothing to forget where storage is unavailable.
-        }
-      },
-      // Holds the board's animations at a chosen time, to photograph them frame by frame; null lets time run again.
-      freezeAt: (time: number | null) => setMotionClock(time === null ? null : () => time),
-      // For screenshots of the two looks that only a pointer or a refused tap brings up.
-      ghost: (key: string | null) => game?.scene.setGhost(key),
-      flash: (key: string) => game?.scene.flashBlock(key),
-      getState: () => game?.store.getState(),
-    },
-  });
-};
-// --- end of temporary debug states -----------------------------------------
 
 /**
  * Loads the puzzle for the post this page runs in. A failed request or a
@@ -670,7 +557,7 @@ async function loadPostPuzzle(asked?: Promise<Response>): Promise<void> {
     const body: unknown = await response.json();
     const parsed = parsePuzzleResponse(body);
     if (!parsed) throw new Error('Response is not a valid puzzle');
-    const { puzzle, submission, canSubmit, debug } = parsed;
+    const { puzzle, submission, canSubmit } = parsed;
     onboarding = parsed.onboarding;
     dayCredit = { post: parsed.post, maker: parsed.maker };
     communityBar.setStatus(parsed.community);
@@ -692,7 +579,6 @@ async function loadPostPuzzle(asked?: Promise<Response>): Promise<void> {
     // Not the maker of this puzzle, who plainly knows how to play.
     if (!parsed.yours && needsWarmup(parsed.onboarding, remembered, submission !== null)) startWarmup();
     else startGame(day.puzzle, day.options);
-    if (debug) showDebugBar();
   } catch (error) {
     game?.stop();
     game = null;
@@ -703,18 +589,10 @@ async function loadPostPuzzle(asked?: Promise<Response>): Promise<void> {
 
 /**
  * Starts the game. `asked` is the request for the post's puzzle that the
- * page's first script has already sent, or null for a local debug build,
- * which has no server and starts from a bundled state.
+ * page's first script has already sent.
  */
-export const start = (asked: Promise<Response> | null): void => {
+export const start = (asked: Promise<Response>): void => {
   // Retry asks afresh. The first script's own Retry, for a failed download, is replaced by this one.
   retryButton.onclick = () => void loadPostPuzzle();
-  if (asked) {
-    void loadPostPuzzle(asked);
-    return;
-  }
-  showDebugBar();
-  const params = new URLSearchParams(window.location.search);
-  const rotation = Number(params.get('rot') ?? 0);
-  loadDebugState(params.get('state'), Number.isInteger(rotation) ? rotation : 0);
+  void loadPostPuzzle(asked);
 };

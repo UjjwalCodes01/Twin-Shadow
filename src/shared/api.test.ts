@@ -13,7 +13,6 @@ import {
   parseReviewRequest,
   parseReviewResponse,
   parseShareResponse,
-  parseSoundReport,
   parseSplashResponse,
   parseSubmitRequest,
   parseSubmitResponse,
@@ -109,7 +108,6 @@ describe('parsePuzzleResponse', () => {
     puzzle: puzzleWith({}),
     canSubmit: true,
     submission: null,
-    debug: false,
     onboarding: { warmup: true, solveHint: false },
     post: 12,
     maker: null,
@@ -124,8 +122,7 @@ describe('parsePuzzleResponse', () => {
       puzzle: TEST_PUZZLE,
       canSubmit: true,
       submission: null,
-      debug: false,
-      onboarding: { warmup: true, solveHint: false },
+        onboarding: { warmup: true, solveHint: false },
       post: 12,
       maker: null,
       yours: false,
@@ -190,7 +187,6 @@ describe('parsePuzzleResponse', () => {
   });
 
   it('rejects a missing flag, a bad puzzle, a bad submission, or an error body', () => {
-    expect(parsePuzzleResponse(response({ debug: undefined }))).toBeNull();
     expect(parsePuzzleResponse(response({ canSubmit: 'yes' }))).toBeNull();
     expect(parsePuzzleResponse(response({ puzzle: puzzleWith({ front: [] }) }))).toBeNull();
     expect(parsePuzzleResponse(response({ submission: { ...submission, stars: 4 } }))).toBeNull();
@@ -549,19 +545,6 @@ describe('parseReviewRequest and parseReviewResponse', () => {
       { status: 'ok', position: 1, puzzle },
     ]) {
       expect(parseReviewResponse(body), JSON.stringify(body)).toBeNull();
-    }
-  });
-});
-
-describe('parseSoundReport', () => {
-  it('reads the state a device`s sound was in', () => {
-    expect(parseSoundReport({ state: 'running' })).toEqual({ state: 'running' });
-    expect(parseSoundReport({ state: 'suspended', more: 'ignored' })).toEqual({ state: 'suspended' });
-  });
-
-  it('rejects anything that is not a short plain word, since it is written to the log', () => {
-    for (const body of [{ state: '' }, { state: 'Running\nforged line' }, { state: 'x'.repeat(40) }, { state: 3 }, {}, null]) {
-      expect(parseSoundReport(body), JSON.stringify(body)).toBeNull();
     }
   });
 });

@@ -1,7 +1,6 @@
 import { Hono } from 'hono';
 import { context, reddit } from '@devvit/web/server';
 import type {
-  DebugPuzzleResponse,
   GalleryResponse,
   JoinResponse,
   OnboardingResponse,
@@ -18,14 +17,11 @@ import {
   parseJoinRequest,
   parseOnboardingRequest,
   parsePrefsRequest,
-  parseSoundReport,
   parseSubmitRequest,
 } from '../../shared/api';
 import { makerStatus, pendingCount } from '../core/community';
 import { isSolved } from '../../shared/logic';
-import { isDevSubreddit } from '../core/dev';
 import { loadPost, type PostRecord } from '../core/posts';
-import { QUEUE, puzzleByNumber } from '../core/queue';
 import { callerIsModerator } from '../core/moderators';
 import { BRAND_NEW, getOnboarding, recordOnboarding } from '../core/onboarding';
 import { isMuted, setMuted } from '../core/prefs';
@@ -60,7 +56,7 @@ const currentPost = async (): Promise<{ postId: string; post: PostRecord } | nul
 };
 
 api.get('/puzzle', async (c) => {
-  const { userId, subredditName } = context;
+  const { userId } = context;
   const current = await currentPost();
   if (!current) return c.json({ status: 'error', message: NO_PUZZLE }, 404);
   const { puzzle, maker } = current.post;
@@ -69,7 +65,6 @@ api.get('/puzzle', async (c) => {
     canSubmit: userId !== undefined,
     // Read with the caller's own id, so nobody receives another player's sculpture.
     submission: userId ? await getSubmission(current.postId, userId, puzzle) : null,
-    debug: isDevSubreddit(subredditName),
     // A logged-out visitor has no record, so counts as new; the client remembers for them.
     onboarding: userId ? await getOnboarding(userId) : BRAND_NEW,
     post: current.post.number,
@@ -117,18 +112,6 @@ api.post('/prefs', async (c) => {
   const request: PrefsRequest | null = parsePrefsRequest(body);
   if (!request) return c.json({ status: 'failed', message: 'That could not be read.' }, 400);
   await setMuted(userId, request.muted);
-  return c.json({ status: 'ok' });
-});
-
-// One log line the first time a session plays a sound, so it can be seen in
-// `devvit logs` that sound really starts on players' devices. Nothing is
-// stored. `state` is what the device's audio set-up said at that moment:
-// 'running' is sound that can be heard.
-api.post('/sound', async (c) => {
-  const body: unknown = await c.req.json().catch(() => null);
-  const report = parseSoundReport(body);
-  if (!report) return c.json({ status: 'failed', message: 'That could not be read.' }, 400);
-  console.log(`Sound: first sound of a session for ${context.username ?? 'a logged-out visitor'} (audio ${report.state})`);
   return c.json({ status: 'ok' });
 });
 
@@ -256,15 +239,4 @@ api.post('/join', async (c) => {
     return c.json<JoinResponse>({ status: 'failed', message: "Couldn't join. Try again." }, 502);
   }
   return c.json<JoinResponse>({ status: 'ok' });
-});
-
-// TEMPORARY: lets the dev subreddit play any puzzle in the queue. Anywhere
-// else this route answers 404, as if it did not exist. Remove with the rest
-// of the debug code.
-api.get('/debug/puzzle/:number', (c) => {
-  const puzzle = isDevSubreddit(context.subredditName)
-    ? puzzleByNumber(Number(c.req.param('number')))
-    : undefined;
-  if (!puzzle) return c.json({ status: 'error', message: 'Not found' }, 404);
-  return c.json<DebugPuzzleResponse>({ puzzle, count: QUEUE.length });
 });

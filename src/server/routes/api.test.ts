@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  parseDebugPuzzleResponse,
   parsePuzzleResponse,
   parseSubmitResponse,
   type SubmitResponse,
@@ -8,9 +7,8 @@ import {
 import { findFloating, parseSilhouette, projectFront, projectSide } from '../../shared/logic';
 import { TEST_PUZZLE, TEST_SOLUTION } from '../../shared/puzzle';
 import { canonicalSculpture } from '../../shared/score';
-import { isDevSubreddit } from '../core/dev';
 import { KEYS } from '../core/keys';
-import { QUEUE, puzzleByNumber, puzzlesOfTier } from '../core/queue';
+import { QUEUE, puzzlesOfTier } from '../core/queue';
 import { floatingVariant, parSolution } from '../testing/solutions';
 
 // The Devvit runtime only exists inside Reddit, so stand in for it.
@@ -73,12 +71,20 @@ describe('GET /api/puzzle', () => {
     expect(parsed?.submission).toBeNull();
   });
 
+  it('gives no subreddit a debug mode or a way to fetch other puzzles', async () => {
+    await openNewPost(ALICE);
+    devvit.context.subredditName = 'twin_shadowss_dev';
+    const { body } = await get('/puzzle');
+    expect(Object(body)).not.toHaveProperty('debug');
+    expect((await api.request('/debug/puzzle/1')).status).toBe(404);
+  });
+
   it('sends nothing but the player-facing fields', async () => {
     await openNewPost(ALICE);
     const { body } = await get('/puzzle');
     expect(JSON.stringify(body)).not.toContain('parIsOptimal');
     expect(Object.keys(Object(body)).sort()).toEqual(
-      ['canSubmit', 'community', 'debug', 'maker', 'muted', 'onboarding', 'post', 'puzzle', 'submission', 'yours'].sort()
+      ['canSubmit', 'community', 'maker', 'muted', 'onboarding', 'post', 'puzzle', 'submission', 'yours'].sort()
     );
     expect(Object.keys(Object(parsePuzzleResponse(body)?.puzzle)).sort()).toEqual(
       ['front', 'id', 'number', 'par', 'side', 'size', 'tier'].sort()
@@ -115,13 +121,6 @@ describe('GET /api/puzzle', () => {
     devvit.context.userId = BOB;
     expect(parsePuzzleResponse((await get('/puzzle')).body)?.submission).toBeNull();
   });
-
-  it('turns debug on only in a playtest subreddit', async () => {
-    await openNewPost(ALICE);
-    expect(parsePuzzleResponse((await get('/puzzle')).body)?.debug).toBe(false);
-    devvit.context.subredditName = 'twin_shadowss_dev';
-    expect(parsePuzzleResponse((await get('/puzzle')).body)?.debug).toBe(true);
-  });
 });
 
 describe('a post`s saved puzzle copy', () => {
@@ -151,7 +150,7 @@ describe('a post`s saved puzzle copy', () => {
     try {
       const reloaded = await import('./api');
       const queue = await import('../core/queue');
-      expect(queue.puzzleByNumber(puzzle.number)).not.toEqual(puzzle);
+      expect(queue.puzzlesOfTier(puzzle.tier).find((entry) => entry.number === puzzle.number)).not.toEqual(puzzle);
 
       const response = await reloaded.api.request('/puzzle');
       const body: unknown = await response.json();
@@ -338,36 +337,10 @@ describe('POST /api/submit', () => {
   });
 });
 
-describe('GET /api/debug/puzzle/:number', () => {
-  it('returns the numbered puzzle in a playtest subreddit, without parIsOptimal', async () => {
-    devvit.context.subredditName = 'twin_shadowss_dev';
-    const { status, body } = await get('/debug/puzzle/3');
-    expect(status).toBe(200);
-    const parsed = parseDebugPuzzleResponse(body);
-    expect(parsed?.puzzle).toEqual(puzzleByNumber(3));
-    expect(parsed?.count).toBe(QUEUE.length);
-    expect(JSON.stringify(body)).not.toContain('parIsOptimal');
-  });
-
-  it('answers 404 for a number outside the queue', async () => {
-    devvit.context.subredditName = 'twin_shadowss_dev';
-    for (const number of ['0', String(QUEUE.length + 1), '1.5', 'abc']) {
-      expect((await get(`/debug/puzzle/${number}`)).status).toBe(404);
-    }
-  });
-
-  it('answers 404 in an ordinary subreddit', async () => {
-    expect((await get('/debug/puzzle/1')).status).toBe(404);
-  });
-});
-
 describe('the server`s queue', () => {
   it('loads every generated puzzle in order', () => {
     expect(QUEUE.length).toBeGreaterThan(0);
     expect(QUEUE.map((puzzle) => puzzle.number)).toEqual(QUEUE.map((_, index) => index + 1));
-    expect(puzzleByNumber(1)?.number).toBe(1);
-    expect(puzzleByNumber(0)).toBeUndefined();
-    expect(puzzleByNumber(1)).not.toHaveProperty('parIsOptimal');
   });
 
   it('splits into tiers that together hold every puzzle', () => {
@@ -378,53 +351,5 @@ describe('the server`s queue', () => {
       expect(tier.every((puzzle) => puzzle.tier === index + 1)).toBe(true);
       expect(tier[0]).not.toHaveProperty('parIsOptimal');
     });
-  });
-});
-
-describe('isDevSubreddit', () => {
-  it('matches only names ending in _dev', () => {
-    expect(isDevSubreddit('twin_shadowss_dev')).toBe(true);
-    expect(isDevSubreddit('Some_App_DEV')).toBe(true);
-    expect(isDevSubreddit('developers')).toBe(false);
-    expect(isDevSubreddit('dev_games')).toBe(false);
-    expect(isDevSubreddit(undefined)).toBe(false);
-  });
-});
-
-describe('POST /api/sound', () => {
-  const report = (body: unknown): Promise<Response> =>
-    Promise.resolve(
-      api.request('/sound', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-    );
-
-  it('writes one log line saying whose session it was and whether sound was running, and stores nothing', async () => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const { postId } = await openNewPost(ALICE);
-    log.mockClear();
-    const stored = JSON.stringify([devvit.hashContents(KEYS.prefs), devvit.hashContents(KEYS.onboarding), submissionsStored(postId)]);
-    expect((await report({ state: 'running' })).status).toBe(200);
-    expect(log.mock.calls).toEqual([['Sound: first sound of a session for alice (audio running)']]);
-    expect(JSON.stringify([devvit.hashContents(KEYS.prefs), devvit.hashContents(KEYS.onboarding), submissionsStored(postId)])).toBe(stored);
-    log.mockRestore();
-  });
-
-  it('logs a logged-out visitor without a name', async () => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    await openNewPost(undefined);
-    log.mockClear();
-    expect((await report({ state: 'suspended' })).status).toBe(200);
-    expect(log.mock.calls).toEqual([['Sound: first sound of a session for a logged-out visitor (audio suspended)']]);
-    log.mockRestore();
-  });
-
-  it('refuses, and logs nothing, for a body that is not one short plain word', async () => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    await openNewPost(ALICE);
-    log.mockClear();
-    for (const body of [{ state: 'running\nPost creation refused' }, { state: 'x'.repeat(200) }, { state: 7 }, {}, null]) {
-      expect((await report(body)).status, JSON.stringify(body)).toBe(400);
-    }
-    expect(log).not.toHaveBeenCalled();
-    log.mockRestore();
   });
 });

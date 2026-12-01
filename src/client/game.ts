@@ -9,19 +9,15 @@ import { applyTheme } from './theme';
 // The page takes its colours and fonts from theme.ts, and the fonts start loading here.
 applyTheme();
 
-// A local build opened with ?debug=1 has no server, and starts from a bundled state.
-const local = new URLSearchParams(window.location.search).get('debug') === '1';
-
 /** Asks for the post's puzzle. The answer, or the failure, is read by the game once it has loaded. */
-const askForPuzzle = (): Promise<Response> | null => {
-  if (local) return null;
+const askForPuzzle = (): Promise<Response> => {
   const asked = fetch(PUZZLE_URL);
   // Not handled here; this only stops the browser reporting a failure nobody has read yet.
   asked.catch(() => {});
   return asked;
 };
 
-const load = async (asked: Promise<Response> | null): Promise<void> => {
+const load = async (asked: Promise<Response>): Promise<void> => {
   setLoadState('loading');
   try {
     const { start } = await import('./play');

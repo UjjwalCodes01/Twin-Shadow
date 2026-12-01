@@ -25,7 +25,6 @@ vi.mock('@devvit/web/server', () => devvit);
 const { api } = await import('./api');
 const { community } = await import('./community');
 const { createDailyPost, createNextPost, creditText, loadPost } = await import('../core/posts');
-const { menu } = await import('./menu');
 const { WEEKLY_LIMIT } = await import('../core/community');
 
 const FOUR: Size = { w: 4, d: 4, h: 4 };
@@ -692,112 +691,6 @@ describe('what a maker is told about their last puzzle', () => {
   it('tells a logged-out visitor nothing', async () => {
     await send('ann', A);
     expect((await puzzleFor(home, undefined)).parsed.community.last).toBeNull();
-  });
-});
-
-describe('the test menu item that makes a community post now', () => {
-  const press = async (name: string | undefined, subreddit = 'twin_shadowss_dev') => {
-    as(home, name);
-    devvit.context.subredditName = subreddit;
-    const response = await menu.request('/community-post', { method: 'POST' });
-    const body: unknown = await response.json();
-    devvit.context.subredditName = 'some_game';
-    return { status: response.status, text: JSON.stringify(body) };
-  };
-
-  beforeEach(async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    await eligible('ann', 'bea', 'cal');
-    await send('ann', A);
-    await decide('approve');
-    vi.setSystemTime(date('2026-12-02'));
-    await send('bea', C);
-    await decide('approve');
-    // A Wednesday: nothing about the day makes this a community post.
-    vi.setSystemTime(date('2026-12-02', 9));
-  });
-
-  it('makes a post from the oldest approved puzzle, exactly as Sunday would: the credit and the pinned comment', async () => {
-    const before = devvit.posts.length;
-    const pressed = await press('mod');
-    expect(pressed.status).toBe(200);
-    expect(devvit.posts.length).toBe(before + 1);
-    const post = latestPost();
-    expect(pressed.text).toContain(post.id);
-    expect(post.title).toMatch(/^Twin Shadows #\d+$/);
-    const record = await loadPost(post.id);
-    expect(record?.puzzle.id).toBe('cp-0001');
-    expect(record?.maker).toEqual({ userId: 't2_ann', username: 'ann' });
-    expect(devvit.comments.at(-1)).toMatchObject({ postId: post.id, text: creditText('ann'), authorName: 'the-app', pinned: true });
-    // The next approved puzzle is still in the queue, and the maker is told theirs was used.
-    expect(devvit.sortedSetMembers(KEYS.communityApprovedOrder)).toEqual(['cp-0002']);
-    expect((await puzzleFor(home, 'ann')).parsed.community.last).toEqual({ status: 'used', date: '2026-12-02' });
-    // In the game and on the splash it carries the credit like any community post.
-    expect((await puzzleFor(post, 'cal')).parsed.maker).toBe('ann');
-    expect(parseSplashResponse((await get(post, 'cal', '/splash')).body)?.maker).toBe('ann');
-  });
-
-  it('is an extra post: not the day`s daily post, and nothing towards a streak', async () => {
-    const dailyBefore = devvit.stringValue(KEYS.dailyCounter);
-    const datesBefore = { ...devvit.hashContents(KEYS.postDates) };
-    await press('mod');
-    const post = latestPost();
-    const record = await loadPost(post.id);
-    expect(record?.kind).toBe('manual');
-    expect(record?.daily).toBeNull();
-    expect(devvit.stringValue(KEYS.dailyCounter)).toBe(dailyBefore);
-    expect(devvit.hashContents(KEYS.postDates)).toEqual(datesBefore);
-    expect(devvit.hashContents(KEYS.dailyMakers)).toEqual({});
-    // Solving it leaves a streak exactly where it was.
-    const streakOf = async (): Promise<number | null> =>
-      parseSplashResponse((await get(post, 'cal', '/splash')).body)?.streak ?? null;
-    const streakBefore = await streakOf();
-    expect((await submit(post, 'cal', A)).parsed?.status).toBe('accepted');
-    expect(await streakOf()).toBe(streakBefore);
-    // The day's real daily post is still to come, and is made as usual from the generated queue.
-    expect(await createDailyPost(date('2026-12-02', 9))).toBe('created');
-    const daily = await loadPost(latestPost().id);
-    expect(daily?.kind).toBe('daily');
-    expect(daily?.maker).toBeNull();
-    expect(devvit.sortedSetMembers(KEYS.communityApprovedOrder)).toEqual(['cp-0002']);
-  });
-
-  it('never ranks the maker on it either', async () => {
-    await press('mod');
-    const post = latestPost();
-    expect((await puzzleFor(post, 'ann')).parsed.yours).toBe(true);
-    expect((await submit(post, 'ann', A)).status).toBe(403);
-    expect(devvit.hashContents(KEYS.submissions(post.id))).toEqual({});
-  });
-
-  it('says so and does nothing when no community puzzle is approved', async () => {
-    await press('mod');
-    await press('mod');
-    const before = devvit.posts.length;
-    const counter = devvit.stringValue(KEYS.postCounter);
-    const pressed = await press('mod');
-    expect(pressed.status).toBe(200);
-    expect(pressed.text).toContain('No approved community puzzle is waiting');
-    expect(devvit.posts.length).toBe(before);
-    expect(devvit.stringValue(KEYS.postCounter)).toBe(counter);
-  });
-
-  it('does nothing outside a subreddit whose name ends in _dev, even for a moderator', async () => {
-    const before = devvit.posts.length;
-    for (const subreddit of ['twin_shadowss', 'twinshadows', 'dev_twin_shadows', 'twin_shadowss_devs']) {
-      const pressed = await press('mod', subreddit);
-      expect(pressed.status, subreddit).toBe(403);
-      expect(pressed.text).toContain('only for the test subreddit');
-    }
-    expect(devvit.posts.length).toBe(before);
-    expect(devvit.sortedSetMembers(KEYS.communityApprovedOrder)).toEqual(['cp-0001', 'cp-0002']);
-  });
-
-  it('is for moderators only', async () => {
-    const before = devvit.posts.length;
-    for (const name of ['ann', 'cal', undefined]) expect((await press(name)).status).toBe(403);
-    expect(devvit.posts.length).toBe(before);
-    expect(devvit.sortedSetMembers(KEYS.communityApprovedOrder)).toEqual(['cp-0001', 'cp-0002']);
   });
 });
 

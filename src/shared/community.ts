@@ -93,9 +93,6 @@ export const firstShapeFailure = (blocks: ReadonlySet<string>, board: CommunityB
   return SHAPE_CHECKS.find((check) => !passed[check]) ?? null;
 };
 
-export const parInRange = (par: number, board: CommunityBoard): boolean =>
-  par >= board.minPar && par <= board.maxPar;
-
 /** Which way a par is out of range for a board, or null when it is within it. */
 export const parRefusal = (par: number, board: CommunityBoard): ParRefusal | null => {
   if (par < board.minPar) return 'par-low';

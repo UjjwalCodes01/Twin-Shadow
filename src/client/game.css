@@ -1050,54 +1050,6 @@ body:not([data-state='ready']) .controls {
   color: var(--on-strong);
 }
 
-/* TEMPORARY: the debug bar. Plain on purpose; it is removed before release. */
-.debug-bar {
-  grid-column: 1 / -1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  font-size: 0.8rem;
-}
-
-.debug-queue {
-  flex-basis: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-}
-
-.debug-label {
-  min-width: 150px;
-  color: var(--ink-soft);
-  text-align: center;
-}
-
-.debug-blocks {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 44px;
-  padding: 0 8px;
-  border: var(--line-thin) solid var(--line);
-  border-radius: var(--radius-small);
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-}
-
-.controls .debug-bar button {
-  min-height: 44px;
-  padding: 0 12px;
-  border-color: var(--line);
-  background: transparent;
-  box-shadow: none;
-  color: var(--ink-soft);
-  font-size: 0.8rem;
-  font-weight: 400;
-}
-
 /* --- Motion -------------------------------------------------------------------
    Quick and physical. The board's own motion is drawn in scene.ts; this is the
    paper and the buttons round it. */
@@ -1315,9 +1267,5 @@ body:not([data-state='ready']) .controls {
 
   .mode {
     grid-column: 1 / -1;
-  }
-
-  .debug-bar {
-    flex-wrap: wrap;
   }
 }

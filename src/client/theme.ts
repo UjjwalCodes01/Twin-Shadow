@@ -272,7 +272,6 @@ const MOTION = {
 } as const;
 
 export const THEME = { fonts: FONTS, hud: HUD, paint: PAINT, scene: SCENE, motion: MOTION } as const;
-export type Theme = typeof THEME;
 
 /** Which of `count` choices a cell takes: the same every time, with no pattern across the board. */
 export const pickFor = (key: string, count: number, salt = 0): number => {

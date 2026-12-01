@@ -6,7 +6,6 @@ import {
   CHECK_TEXT,
   COMMUNITY_BOARDS,
   firstShapeFailure,
-  parInRange,
   parRefusal,
   parRefusalText,
   puzzleKey,
@@ -117,7 +116,7 @@ describe('shapeChecks', () => {
   });
 });
 
-describe('workOutPar and parInRange', () => {
+describe('workOutPar and parRefusal', () => {
   it('finds a solution no larger than the sculpture, that casts the same shadows', () => {
     const { par, solution, lowerBound } = workOutPar(GOOD, FOUR.size);
     expect(par).toBe(solution.length);
@@ -139,20 +138,13 @@ describe('workOutPar and parInRange', () => {
     expect(findFloating(set(solution))).toEqual([]);
   });
 
-  it('par: fails too few or too many blocks to solve, passes the range between', () => {
-    expect(parInRange(FOUR.minPar - 1, FOUR)).toBe(false);
-    expect(parInRange(FOUR.minPar, FOUR)).toBe(true);
-    expect(parInRange(FOUR.maxPar, FOUR)).toBe(true);
-    expect(parInRange(FOUR.maxPar + 1, FOUR)).toBe(false);
-    // The good sculpture's par is in range for its board.
-    expect(parInRange(workOutPar(GOOD, FOUR.size).par, FOUR)).toBe(true);
-  });
-
   it('par: says which way it is out, in words a maker can act on', () => {
     expect(parRefusal(FOUR.minPar - 1, FOUR)).toBe('par-low');
     expect(parRefusal(FOUR.minPar, FOUR)).toBeNull();
     expect(parRefusal(FOUR.maxPar, FOUR)).toBeNull();
     expect(parRefusal(FOUR.maxPar + 1, FOUR)).toBe('par-high');
+    // The good sculpture's par is in range for its board.
+    expect(parRefusal(workOutPar(GOOD, FOUR.size).par, FOUR)).toBeNull();
     expect(parRefusalText('par-low', 5, FOUR)).toBe(
       'It needs more blocks to solve. It can be solved with 5, and a puzzle on this board must take at least 6. Make the shadows bigger and send it again.'
     );

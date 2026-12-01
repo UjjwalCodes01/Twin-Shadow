@@ -16,13 +16,8 @@ export const prefersReducedMotion = (): boolean =>
   typeof window.matchMedia === 'function' &&
   window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// The clock every animation reads. A debug hook can replace it, to step
-// through an animation frame by frame for a screenshot.
-let readClock = (): number => performance.now();
-export const motionNow = (): number => readClock();
-export const setMotionClock = (clock: (() => number) | null): void => {
-  readClock = clock ?? ((): number => performance.now());
-};
+/** The clock every animation reads. */
+export const motionNow = (): number => performance.now();
 
 /**
  * How far above its place a block is, `elapsed` ms after it was put down: it

@@ -21,10 +21,6 @@ const FOR_PLAYERS: readonly Puzzle[] = QUEUE.flatMap((entry) => {
   return puzzle ? [puzzle] : [];
 });
 
-/** The player-facing puzzle with this number, if the queue has one. */
-export const puzzleByNumber = (number: number): Puzzle | undefined =>
-  Number.isInteger(number) ? FOR_PLAYERS[number - 1] : undefined;
-
 /** The player-facing puzzles of one tier, in queue order. */
 export const puzzlesOfTier = (tier: Tier): readonly Puzzle[] =>
   FOR_PLAYERS.filter((puzzle) => puzzle.tier === tier);

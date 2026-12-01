@@ -46,7 +46,7 @@ export type Journeys = {
   track: (store: Store, puzzle: Puzzle, options: { submitted: boolean }) => JourneyTracker;
 };
 
-/** For a debug puzzle: reports nothing. */
+/** For anything but the post's own puzzle: reports nothing. */
 export const NO_JOURNEY: JourneyTracker = {
   submitted: () => {},
   resultViewed: () => {},

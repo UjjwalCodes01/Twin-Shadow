@@ -57,16 +57,8 @@ const nextPuzzleOfTier = async (tier: Tier): Promise<Puzzle> => {
  * Creates one post. The one way posts are made: the daily job, the install
  * trigger and the moderator menu item all end up here. The puzzle comes from
  * the tier for the current UTC weekday, and the post keeps its own copy.
- *
- * TEMPORARY: `communityNow` makes a post from the oldest approved community
- * puzzle whatever the day and the kind, for the dev subreddit's test menu
- * item. To remove: delete the parameter and its one use below.
  */
-export const createNextPost = async (
-  kind: PostKind,
-  now: Date = new Date(),
-  communityNow = false
-): Promise<CreatedPost> => {
+export const createNextPost = async (kind: PostKind, now: Date = new Date()): Promise<CreatedPost> => {
   const number = await redis.incrBy(KEYS.postCounter, 1);
   const post = await reddit.submitCustomPost({
     title: `Twin Shadows #${number}`,
@@ -76,7 +68,7 @@ export const createNextPost = async (
   // number but never a puzzle or a place in the daily sequence.
   // On the community's day the daily post is the approved puzzle that has
   // waited longest. With none waiting, it is the generated puzzle as usual.
-  const fromCommunity = communityNow || (kind === 'daily' && isCommunityDay(now));
+  const fromCommunity = kind === 'daily' && isCommunityDay(now);
   const community: CommunityPuzzle | null = fromCommunity ? await takeApproved() : null;
   const puzzle = community ? community.puzzle : await nextPuzzleOfTier(tierForDate(now));
   const maker = community ? community.maker : null;

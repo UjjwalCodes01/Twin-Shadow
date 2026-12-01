@@ -73,5 +73,11 @@ const preloadGame = (): Plugin => ({
 });
 
 export default defineConfig({
-  plugins: [themeDefaults(), devvit(), preloadGame()],
+  plugins: [
+    themeDefaults(),
+    // Everything in dist/client is sent to players' browsers, so it holds no
+    // source maps. The server keeps its own, for readable errors in the logs.
+    devvit({ client: { build: { sourcemap: false } } }),
+    preloadGame(),
+  ],
 });
