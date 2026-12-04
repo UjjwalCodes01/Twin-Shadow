@@ -36,6 +36,9 @@ const FRAME_MARGIN = 0.025;
 const CAMERA_DIRECTION = new THREE.Vector3(1, 1, 1).normalize();
 const UP = new THREE.Vector3(0, 1, 0);
 
+/** One step the Hint button points at: a block to add at `key`, or the block at `key` to take away. */
+export type SceneHint = { kind: 'add' | 'remove'; key: string };
+
 type BasicMesh = THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
 type BodyMesh = THREE.Mesh<THREE.BufferGeometry, THREE.Material[]>;
 /** How a block is shown: standing, hovering with nothing under it, or flashing after a refused tap. */
@@ -89,10 +92,14 @@ export type SceneHandle = {
   setGhost: (key: string | null) => void;
   /** Makes the floor tile at `key` pulse gently, to point a new player at it, or stops with null. */
   setPulse: (key: string | null) => void;
+  /**
+   * Points at one step for a player who asked for a hint, or stops with null.
+   * 'add' pencils a block in at `key`, seen through anything in front of it;
+   * 'remove' stains the block at `key` red. Neither changes what a tap does.
+   */
+  setHint: (hint: SceneHint | null) => void;
   /** Briefly stains a block red to show a tap on it was refused. */
   flashBlock: (key: string) => void;
-  /** Draws immediately instead of on the next frame. */
-  renderNow: () => void;
   dispose: () => void;
 };
 
@@ -352,6 +359,8 @@ export const createScene = (
   const keyByMesh = new Map<THREE.Object3D, string>();
   const flashing = new Set<string>();
   const flashTimers = new Set<number>();
+  /** The block a hint says to take away, stained like a refused one for as long as the hint is on show. */
+  let marked: string | null = null;
 
   // Cells are looked up many times per block when shading, so they are kept
   // as numbers rather than strings. Coordinates here are three.js ones.
@@ -373,7 +382,8 @@ export const createScene = (
     const solid = (x: number, y: number, z: number): boolean => y < 0 || solidCells.has(cellNumber(x, y, z));
 
     for (const [key, view] of blockViews) {
-      const state: BlockState = flashing.has(key) ? 'refused' : floating.has(key) ? 'floating' : 'standing';
+      const stained = flashing.has(key) || key === marked;
+      const state: BlockState = stained ? 'refused' : floating.has(key) ? 'floating' : 'standing';
       if (state !== view.state) {
         // A block that has just lost its support starts to bob.
         if (state === 'floating') view.floatingSince = now;
@@ -557,6 +567,21 @@ export const createScene = (
   board.add(ghost);
   let ghostKey: string | null = null;
 
+  // The block a hint points at. Drawn last and through everything, so it is
+  // seen even when it would stand behind other blocks, and it comes and goes
+  // gently to catch the eye.
+  const hintMaterials = faceMaterials(blockLook.floating.color, 0, true, {
+    transparent: true,
+    opacity: blockLook.hint.high,
+    depthWrite: false,
+    depthTest: false,
+  });
+  const hintBlock: BodyMesh = new THREE.Mesh(blockGeometry(shape), hintMaterials);
+  hintBlock.scale.setScalar(blockLook.scale);
+  hintBlock.renderOrder = 10;
+  hintBlock.visible = false;
+  board.add(hintBlock);
+
   // --- Rendering -----------------------------------------------------------
   // On demand: a frame is drawn when something changes, and frames keep
   // coming only while something is still moving. Nothing here waits for an
@@ -613,6 +638,12 @@ export const createScene = (
       const { low, high, periodMs } = motionLook.pulse;
       const wave = reduced ? 1 : 0.5 + 0.5 * Math.sin((now / periodMs) * Math.PI * 2);
       pulse.material.opacity = low + (high - low) * wave;
+      if (!reduced) moving = true;
+    }
+    if (hintBlock.visible) {
+      const { low, high, periodMs } = blockLook.hint;
+      const wave = reduced ? 1 : 0.5 + 0.5 * Math.sin((now / periodMs) * Math.PI * 2);
+      for (const material of hintMaterials) material.opacity = low + (high - low) * wave;
       if (!reduced) moving = true;
     }
     return moving;
@@ -760,6 +791,20 @@ export const createScene = (
     requestRender();
   };
 
+  const setHint = (hint: SceneHint | null): void => {
+    hintBlock.visible = hint?.kind === 'add';
+    if (hint?.kind === 'add') {
+      const { x, y, z } = parseKey(hint.key);
+      hintBlock.position.copy(cellPosition(x, y, z));
+    }
+    const mark = hint?.kind === 'remove' ? hint.key : null;
+    if (mark !== marked) {
+      marked = mark;
+      paintBlocks(store.getState().blocks);
+    }
+    requestRender();
+  };
+
   const flashBlock = (key: string): void => {
     if (!blockViews.has(key) || flashing.has(key)) return;
     flashing.add(key);
@@ -784,8 +829,8 @@ export const createScene = (
     isRotating: () => tween !== null,
     setGhost,
     setPulse,
+    setHint,
     flashBlock,
-    renderNow,
     dispose: () => {
       unsubscribe();
       for (const view of leavingViews.values()) discard(view);

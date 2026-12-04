@@ -16,6 +16,7 @@ import {
 import { boardFor, type CommunityBoard } from '../shared/community';
 import { diffShadow, isSolved, parseSilhouette, projectFront, projectSide } from '../shared/logic';
 import { TEST_PUZZLE, TEST_SOLUTION, type Puzzle } from '../shared/puzzle';
+import { suggest, type Suggestion } from '../shared/suggest';
 import { createCommunityBar } from './communityBar';
 import type { CommunityUi } from './communityUi';
 import type { GalleryHandle } from './gallery';
@@ -24,13 +25,14 @@ import { createHints, HINT_TEXT, SOLVE_HINT_TEXT, WARMUP_DONE_LABEL } from './hi
 import { createHud, type SubmitOutcome } from './hud';
 import { attachInput } from './input';
 import { journeys, NO_JOURNEY } from './journey';
+import { NOTHING_TO_SUGGEST, NUDGE_TEXT, suggestionText } from './lampText';
 import { PUZZLE_URL, retryButton, setLoadState } from './loadState';
 import { makerBoard } from './maker';
 import { prefersReducedMotion } from './motion';
 import type { ResultCard } from './result';
 import { createScene, type SceneHandle } from './scene';
 import { createSounds, soundForChange, type BoardMoment } from './sound';
-import { createStore, type Store } from './store';
+import { createStore, type GameState, type Store } from './store';
 import { THEME } from './theme';
 import { afterEvent, needsSolveHint, needsWarmup, readRemembered, remember } from './warmup';
 
@@ -328,11 +330,109 @@ const runSounds = (puzzle: Puzzle, store: Store, free: boolean): (() => void) =>
   });
 };
 
+// --- The Hint button ----------------------------------------------------------------
+// A way on for a player who is stuck: one tap shows where a block can go, or
+// which block is in the way. The step is worked out from the two shadows the
+// player can see (suggest.ts), marked on the board, and said in the strip
+// under it. It stays while the player turns the board or changes between Add
+// and Remove, and goes as soon as the sculpture changes.
+
+const lampButton = element('lamp');
+/** How long a new player may leave the board untouched before the Hint button is pointed out to them, once. */
+const NUDGE_AFTER_MS = 25000;
+
+type Lamp = {
+  /** True once the player has asked for a hint in this game. */
+  used: () => boolean;
+  /** True while a line of the lamp's is in the strip. */
+  showing: () => boolean;
+  stop: () => void;
+};
+const NO_LAMP: Lamp = { used: () => false, showing: () => false, stop: () => {} };
+
+/**
+ * Runs the Hint button for one game. In the warm-up the strip belongs to the
+ * warm-up's own hints, and the lamp only borrows it. With `nudge`, a player
+ * who has not touched the board for a while is told the button is there.
+ */
+const runLamp = (puzzle: Puzzle, store: Store, scene: SceneHandle, kind: 'warmup' | 'day', nudge: boolean): Lamp => {
+  let used = false;
+  let nudged = false;
+  /** The sculpture the line on show was said for, and the step it points at, when it points at one. */
+  let shown: { blocks: ReadonlySet<string>; step: Suggestion | null } | null = null;
+  let timer = 0;
+  let lastBlocks = store.getState().blocks;
+
+  const say = (line: string): void => {
+    // The warm-up has the strip open already, with its Skip. A real puzzle opens it here.
+    if (kind === 'day') hintBar.open(null);
+    hintBar.show(line);
+  };
+  const clear = (): void => {
+    if (!shown) return;
+    shown = null;
+    scene.setHint(null);
+    // In the warm-up, its own hints take the strip back as the board changes.
+    if (kind === 'day') hintBar.clear();
+  };
+  /** Starts the wait again: the nudge comes only after a real pause. */
+  const wait = (): void => {
+    window.clearTimeout(timer);
+    if (!nudge || nudged || used) return;
+    timer = window.setTimeout(() => {
+      const { blocks, viewing } = store.getState();
+      if (used || nudged || viewing || shown || isSolved(blocks, puzzle)) return;
+      nudged = true;
+      shown = { blocks, step: null };
+      say(NUDGE_TEXT);
+    }, NUDGE_AFTER_MS);
+  };
+  const onTap = (): void => {
+    const { blocks, mode, viewing } = store.getState();
+    if (viewing) return;
+    used = true;
+    window.clearTimeout(timer);
+    const step = suggest(blocks, puzzle);
+    shown = { blocks, step };
+    scene.setHint(step);
+    say(step ? suggestionText(step, mode) : NOTHING_TO_SUGGEST);
+  };
+  const onChange = (state: GameState): void => {
+    // Nothing to suggest on a solved board, or on someone else's sculpture.
+    lampButton.hidden = state.viewing || isSolved(state.blocks, puzzle);
+    if (shown && (state.blocks !== shown.blocks || state.viewing)) clear();
+    // Still the same sculpture: the words follow a change between Add and Remove.
+    else if (shown?.step) hintBar.show(suggestionText(shown.step, state.mode));
+    if (state.blocks !== lastBlocks) {
+      lastBlocks = state.blocks;
+      wait();
+    }
+  };
+
+  lampButton.addEventListener('click', onTap);
+  const unsubscribe = store.subscribe(onChange);
+  onChange(store.getState());
+  wait();
+  return {
+    used: () => used,
+    showing: () => shown !== null,
+    stop: () => {
+      window.clearTimeout(timer);
+      unsubscribe();
+      lampButton.removeEventListener('click', onTap);
+      lampButton.hidden = true;
+      scene.setHint(null);
+      if (kind === 'day' && shown) hintBar.close();
+      shown = null;
+    },
+  };
+};
+
 /**
  * Runs the warm-up's hints for one game. Returns a function that stops them.
  * A hint never takes a tap: it is a line under the board, and a light on one tile.
  */
-const runWarmupHints = (puzzle: Puzzle, store: Store, scene: SceneHandle): (() => void) => {
+const runWarmupHints = (puzzle: Puzzle, store: Store, scene: SceneHandle, lamp: Lamp): (() => void) => {
   const hints = createHints();
   const frontTarget = parseSilhouette(puzzle.front);
   const sideTarget = parseSilhouette(puzzle.side);
@@ -352,9 +452,12 @@ const runWarmupHints = (puzzle: Puzzle, store: Store, scene: SceneHandle): (() =
       blocks: blocks.size,
       extra: shadows.some((row) => row.includes('extra')),
       rotated: turned,
+      hinted: lamp.used(),
       solved: isSolved(blocks, puzzle),
     });
     scene.setPulse(hint === 'place' ? firstTile : null);
+    // A hint the player asked for keeps the strip until the sculpture changes.
+    if (lamp.showing()) return;
     if (hint === null) hintBar.clear();
     else if (hint === 'solved') {
       hintBar.show(HINT_TEXT.solved, { label: WARMUP_DONE_LABEL, run: () => endWarmup('warmup-finished') });
@@ -473,13 +576,25 @@ const startGame = (puzzle: Puzzle, options: GameOptions = {}): void => {
   // asked for its first frame, so this runs once that frame has been drawn.
   if (options.results || options.warmup) requestAnimationFrame(() => journeys.boardDrawn());
 
+  // The Hint button: in the warm-up, and on the day's puzzle until it is
+  // submitted. Not for the maker of the puzzle, who knows an answer. It
+  // starts before the hints below, so that when the sculpture changes its
+  // own line has gone from the strip before theirs arrive.
+  const newPlayer =
+    options.results === true &&
+    onboarding !== null &&
+    needsSolveHint(onboarding, remembered, Boolean(options.submission));
+  let lamp = NO_LAMP;
+  if (options.warmup) lamp = runLamp(puzzle, store, scene, 'warmup', false);
+  else if (options.results && !options.own && !options.submission) {
+    lamp = runLamp(puzzle, store, scene, 'day', newPlayer);
+  }
+
   // Hints: the warm-up has its own run of them; a real puzzle has one, for a
   // player who has not yet seen it and has not already submitted.
   let stopHints = (): void => {};
-  if (options.warmup) stopHints = runWarmupHints(puzzle, store, scene);
-  else if (options.results && onboarding && needsSolveHint(onboarding, remembered, Boolean(options.submission))) {
-    stopHints = runSolveHint(puzzle, store);
-  }
+  if (options.warmup) stopHints = runWarmupHints(puzzle, store, scene, lamp);
+  else if (newPlayer) stopHints = runSolveHint(puzzle, store);
 
   const removeHud = createHud(puzzle, store, {
     submission: options.submission ?? null,
@@ -488,7 +603,9 @@ const startGame = (puzzle: Puzzle, options: GameOptions = {}): void => {
       const outcome = await submitSculpture(blocks);
       if (outcome.ok) {
         journey.submitted(outcome.submission.stars);
-        // Submitted: any hint about submitting has done its work.
+        // Submitted: any hint about submitting has done its work, and there is nothing left to be stuck on.
+        lamp.stop();
+        lamp = NO_LAMP;
         stopHints();
         stopHints = (): void => {};
         // Remembered with the day's puzzle, so coming back to it later shows it as submitted.
@@ -517,6 +634,7 @@ const startGame = (puzzle: Puzzle, options: GameOptions = {}): void => {
     scene,
     stop: () => {
       journey.stop();
+      lamp.stop();
       stopHints();
       stopSounds();
       stopMaker();

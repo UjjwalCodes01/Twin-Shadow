@@ -241,6 +241,8 @@ const SCENE = {
     refused: { color: WRONG_RED, amount: 0.62 },
     /** The pencilled-in block shown under a mouse pointer. */
     ghost: { opacity: 0.55 },
+    /** The block the Hint button points at: the same pencilled-in block, seen through whatever stands in front of it. */
+    hint: { low: 0.35, high: 0.9, periodMs: 1000 },
   },
 } as const;
 

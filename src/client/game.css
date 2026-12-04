@@ -179,6 +179,28 @@ button:disabled {
   font-size: 1.1rem;
 }
 
+/* Hint: a way on for a player who is stuck. Beside the help button, where the
+   walls never reach, or in its place when that is not shown. */
+.lamp {
+  position: absolute;
+  top: 2px;
+  left: 58px;
+  z-index: 1;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 12px;
+  border-color: var(--line);
+  border-radius: var(--radius-pill);
+  box-shadow: none;
+  color: var(--ink-soft);
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+}
+
+.how[hidden] + .lamp {
+  left: 8px;
+}
+
 /* Sound on or off: the same small round button, in the other corner. */
 .sound {
   position: absolute;
@@ -1133,6 +1155,12 @@ body:not([data-state='ready']) .controls {
 
 /* --- A narrow phone: a little less room for each label ---------------------- */
 @media (max-width: 340px) {
+  /* Kept clear of the top of the left wall, which comes closest here. */
+  .lamp {
+    padding: 0 9px;
+    font-size: 0.8rem;
+  }
+
   .controls {
     grid-template-columns: minmax(0, 1fr) repeat(4, 44px);
     gap: 3px;

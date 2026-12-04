@@ -5,6 +5,7 @@ const board = (changes: Partial<HintInput> = {}): HintInput => ({
   blocks: 0,
   extra: false,
   rotated: false,
+  hinted: false,
   solved: false,
   ...changes,
 });
@@ -74,6 +75,32 @@ describe('each hint', () => {
     const hints = createHints();
     for (let blocks = 0; blocks <= 6; blocks++) hints.update(board({ blocks, rotated: blocks >= 2 }));
     expect(hints.shown()).not.toContain('turn');
+  });
+
+  it('"stuck" points out the Hint button to a player who has placed many blocks without solving', () => {
+    const hints = createHints();
+    for (let blocks = 0; blocks <= 5; blocks++) hints.update(board({ blocks, rotated: true }));
+    expect(hints.shown()).not.toContain('stuck');
+    expect(hints.update(board({ blocks: 6, rotated: true }))).toBe('stuck');
+    expect(HINT_TEXT.stuck).toBe('Stuck? Tap Hint to see where a block can go.');
+    // It goes once they have used the button.
+    expect(hints.update(board({ blocks: 6, rotated: true, hinted: true }))).toBeNull();
+  });
+
+  it('"stuck" counts blocks placed, not blocks standing: placing and removing is being stuck too', () => {
+    const hints = createHints();
+    for (const blocks of [0, 1, 2, 3, 2, 3, 2, 3]) hints.update(board({ blocks, rotated: true }));
+    expect(hints.update(board({ blocks: 4, rotated: true }))).toBe('stuck');
+  });
+
+  it('"stuck" is never shown to a player who has already used the Hint button, or who solves it first', () => {
+    const used = createHints();
+    for (let blocks = 0; blocks <= 8; blocks++) used.update(board({ blocks, rotated: true, hinted: blocks >= 2 }));
+    expect(used.shown()).not.toContain('stuck');
+    const quick = createHints();
+    for (let blocks = 0; blocks <= 5; blocks++) quick.update(board({ blocks, rotated: true }));
+    expect(quick.update(board({ blocks: 6, rotated: true, solved: true }))).toBe('solved');
+    expect(quick.shown()).not.toContain('stuck');
   });
 
   it('"solved" shows when the sculpture is solved, over any other hint, and stays', () => {
