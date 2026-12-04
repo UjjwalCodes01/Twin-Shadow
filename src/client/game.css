@@ -201,6 +201,12 @@ button:disabled {
   left: 8px;
 }
 
+/* How many hints the puzzle still gives, after the word. */
+.lamp-count {
+  margin-left: 0.35em;
+  font-size: 0.86em;
+}
+
 /* Sound on or off: the same small round button, in the other corner. */
 .sound {
   position: absolute;
@@ -1157,8 +1163,11 @@ body:not([data-state='ready']) .controls {
 @media (max-width: 340px) {
   /* Kept clear of the top of the left wall, which comes closest here. */
   .lamp {
-    padding: 0 9px;
-    font-size: 0.8rem;
+    left: 55px;
+    min-width: 0;
+    height: 38px;
+    padding: 0 8px;
+    font-size: 0.76rem;
   }
 
   .controls {

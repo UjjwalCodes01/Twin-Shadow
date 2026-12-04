@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NOTHING_TO_SUGGEST, NUDGE_TEXT, suggestionText } from './lampText';
+import { hintButtonLabel, LAST_HINT_NOTE, NOTHING_TO_SUGGEST, NUDGE_TEXT, suggestionText } from './lampText';
 
 describe('what the Hint button says', () => {
   it('points at a place for a block, and says to switch to Add when Remove is on', () => {
@@ -20,7 +20,18 @@ describe('what the Hint button says', () => {
   });
 
   it('has a line for a player who has stopped, and one for a board with nothing left to suggest', () => {
-    expect(NUDGE_TEXT).toBe('Stuck? Tap Hint to see where a block can go.');
+    expect(NUDGE_TEXT).toBe('Stuck? Tap Hint to see where a block can go. You get 3 for each puzzle.');
     expect(NOTHING_TO_SUGGEST).toBe('Both shadows match. Use fewer blocks for more stars.');
+  });
+
+  it('says when a hint was the last one the puzzle gives', () => {
+    expect(LAST_HINT_NOTE).toBe('That was your last hint for this puzzle.');
+  });
+
+  it('names the button for a screen reader by how many hints are left', () => {
+    expect(hintButtonLabel(null)).toBe('Hint');
+    expect(hintButtonLabel(3)).toBe('Hint. 3 left for this puzzle');
+    expect(hintButtonLabel(1)).toBe('Hint. 1 left for this puzzle');
+    expect(hintButtonLabel(0)).toBe('No hints left for this puzzle');
   });
 });

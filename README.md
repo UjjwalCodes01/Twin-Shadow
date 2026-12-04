@@ -12,7 +12,7 @@ A new puzzle is posted each day, easier early in the week and harder towards the
 - The sculpture casts a shadow on the walls. Shadow inside the outline is where it should be; an empty part of the outline still needs shadow; shadow outside the outline is red and hatched, and has to go.
 - The **Front** and **Side** panels at the top show the same two shadows as flat grids, so you can read them when blocks are in the way.
 - Use the rotate buttons to turn the board in quarter turns. **Undo** steps back one move and **Reset** clears the board.
-- Stuck? **Hint** shows one place a block can go, or points out a block that is in the way. It gets you to a solution, not to the fewest blocks: that part is yours.
+- Stuck? **Hint** shows one place a block can go, or points out a block that is in the way. You get three for each puzzle, so spend them where they count. They get you moving, not to the fewest blocks: that part is yours.
 - Every block must connect to the floor through other blocks, face to face. A floating block is tinted and stops the puzzle from counting as solved.
 - The puzzle is solved when both shadows match exactly and nothing floats.
 - Solving is only the start: the goal is to use as few blocks as you can. Par is shown next to your block count. Press **Submit** when you are happy; only your first submission for a puzzle counts.

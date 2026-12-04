@@ -21,11 +21,12 @@ import { createCommunityBar } from './communityBar';
 import type { CommunityUi } from './communityUi';
 import type { GalleryHandle } from './gallery';
 import { createHintBar } from './hintBar';
+import { createHintBudget, deviceHintStore, type HintBudget } from './hintBudget';
 import { createHints, HINT_TEXT, SOLVE_HINT_TEXT, WARMUP_DONE_LABEL } from './hints';
 import { createHud, type SubmitOutcome } from './hud';
 import { attachInput } from './input';
 import { journeys, NO_JOURNEY } from './journey';
-import { NOTHING_TO_SUGGEST, NUDGE_TEXT, suggestionText } from './lampText';
+import { hintButtonLabel, LAST_HINT_NOTE, NOTHING_TO_SUGGEST, NUDGE_TEXT, suggestionText } from './lampText';
 import { PUZZLE_URL, retryButton, setLoadState } from './loadState';
 import { makerBoard } from './maker';
 import { prefersReducedMotion } from './motion';
@@ -335,9 +336,14 @@ const runSounds = (puzzle: Puzzle, store: Store, free: boolean): (() => void) =>
 // which block is in the way. The step is worked out from the two shadows the
 // player can see (suggest.ts), marked on the board, and said in the strip
 // under it. It stays while the player turns the board or changes between Add
-// and Remove, and goes as soon as the sculpture changes.
+// and Remove, and goes as soon as the sculpture changes. A real puzzle gives
+// only a few hints (hintBudget.ts), counted on the button; the warm-up, which
+// is a lesson and never scored, gives as many as are asked for.
 
-const lampButton = element('lamp');
+const lampElement = element('lamp');
+if (!(lampElement instanceof HTMLButtonElement)) throw new Error('#lamp is not a button');
+const lampButton = lampElement;
+const lampCount = element('lamp-count');
 /** How long a new player may leave the board untouched before the Hint button is pointed out to them, once. */
 const NUDGE_AFTER_MS = 25000;
 
@@ -354,12 +360,23 @@ const NO_LAMP: Lamp = { used: () => false, showing: () => false, stop: () => {} 
  * Runs the Hint button for one game. In the warm-up the strip belongs to the
  * warm-up's own hints, and the lamp only borrows it. With `nudge`, a player
  * who has not touched the board for a while is told the button is there.
+ * `budget` is how many hints this puzzle still gives, or null for no limit.
  */
-const runLamp = (puzzle: Puzzle, store: Store, scene: SceneHandle, kind: 'warmup' | 'day', nudge: boolean): Lamp => {
+const runLamp = (
+  puzzle: Puzzle,
+  store: Store,
+  scene: SceneHandle,
+  kind: 'warmup' | 'day',
+  nudge: boolean,
+  budget: HintBudget | null
+): Lamp => {
   let used = false;
   let nudged = false;
-  /** The sculpture the line on show was said for, and the step it points at, when it points at one. */
-  let shown: { blocks: ReadonlySet<string>; step: Suggestion | null } | null = null;
+  /**
+   * The sculpture the line on show was said for, the step it points at, when
+   * it points at one, and whether that step was the puzzle's last hint.
+   */
+  let shown: { blocks: ReadonlySet<string>; step: Suggestion | null; last: boolean } | null = null;
   let timer = 0;
   let lastBlocks = store.getState().blocks;
 
@@ -367,6 +384,17 @@ const runLamp = (puzzle: Puzzle, store: Store, scene: SceneHandle, kind: 'warmup
     // The warm-up has the strip open already, with its Skip. A real puzzle opens it here.
     if (kind === 'day') hintBar.open(null);
     hintBar.show(line);
+  };
+  /** A step in words, with a note after the last hint the puzzle gives. */
+  const wording = (step: Suggestion, mode: GameState['mode'], last: boolean): string =>
+    last ? `${suggestionText(step, mode)} ${LAST_HINT_NOTE}` : suggestionText(step, mode);
+  /** Shows on the button how many hints are left, and turns it off when there are none. */
+  const showCount = (): void => {
+    const left = budget ? budget.left() : null;
+    lampCount.hidden = left === null;
+    lampCount.textContent = left === null ? '' : `(${left})`;
+    lampButton.disabled = left === 0;
+    lampButton.setAttribute('aria-label', hintButtonLabel(left));
   };
   const clear = (): void => {
     if (!shown) return;
@@ -382,27 +410,35 @@ const runLamp = (puzzle: Puzzle, store: Store, scene: SceneHandle, kind: 'warmup
     timer = window.setTimeout(() => {
       const { blocks, viewing } = store.getState();
       if (used || nudged || viewing || shown || isSolved(blocks, puzzle)) return;
+      // Not worth pointing out a button that has nothing left to give.
+      if (budget && budget.left() === 0) return;
       nudged = true;
-      shown = { blocks, step: null };
+      shown = { blocks, step: null, last: false };
       say(NUDGE_TEXT);
     }, NUDGE_AFTER_MS);
   };
   const onTap = (): void => {
     const { blocks, mode, viewing } = store.getState();
     if (viewing) return;
+    // The step already on show costs nothing to look at again.
+    if (shown?.step && shown.blocks === blocks) return;
+    if (budget && budget.left() === 0) return;
     used = true;
     window.clearTimeout(timer);
     const step = suggest(blocks, puzzle);
-    shown = { blocks, step };
+    // Only a step that is shown is counted.
+    const last = step !== null && budget !== null && budget.spend() === 0;
+    shown = { blocks, step, last };
     scene.setHint(step);
-    say(step ? suggestionText(step, mode) : NOTHING_TO_SUGGEST);
+    say(step ? wording(step, mode, last) : NOTHING_TO_SUGGEST);
+    showCount();
   };
   const onChange = (state: GameState): void => {
     // Nothing to suggest on a solved board, or on someone else's sculpture.
     lampButton.hidden = state.viewing || isSolved(state.blocks, puzzle);
     if (shown && (state.blocks !== shown.blocks || state.viewing)) clear();
     // Still the same sculpture: the words follow a change between Add and Remove.
-    else if (shown?.step) hintBar.show(suggestionText(shown.step, state.mode));
+    else if (shown?.step) hintBar.show(wording(shown.step, state.mode, shown.last));
     if (state.blocks !== lastBlocks) {
       lastBlocks = state.blocks;
       wait();
@@ -411,6 +447,7 @@ const runLamp = (puzzle: Puzzle, store: Store, scene: SceneHandle, kind: 'warmup
 
   lampButton.addEventListener('click', onTap);
   const unsubscribe = store.subscribe(onChange);
+  showCount();
   onChange(store.getState());
   wait();
   return {
@@ -421,6 +458,8 @@ const runLamp = (puzzle: Puzzle, store: Store, scene: SceneHandle, kind: 'warmup
       unsubscribe();
       lampButton.removeEventListener('click', onTap);
       lampButton.hidden = true;
+      lampButton.disabled = false;
+      lampCount.hidden = true;
       scene.setHint(null);
       if (kind === 'day' && shown) hintBar.close();
       shown = null;
@@ -585,9 +624,11 @@ const startGame = (puzzle: Puzzle, options: GameOptions = {}): void => {
     onboarding !== null &&
     needsSolveHint(onboarding, remembered, Boolean(options.submission));
   let lamp = NO_LAMP;
-  if (options.warmup) lamp = runLamp(puzzle, store, scene, 'warmup', false);
+  if (options.warmup) lamp = runLamp(puzzle, store, scene, 'warmup', false, null);
   else if (options.results && !options.own && !options.submission) {
-    lamp = runLamp(puzzle, store, scene, 'day', newPlayer);
+    // Counted for this post's puzzle, so each day's puzzle has its own few hints.
+    const budget = createHintBudget(`${dayCredit?.post ?? 0}:${puzzle.id}`, deviceHintStore());
+    lamp = runLamp(puzzle, store, scene, 'day', newPlayer, budget);
   }
 
   // Hints: the warm-up has its own run of them; a real puzzle has one, for a
