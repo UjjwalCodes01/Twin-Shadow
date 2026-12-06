@@ -83,10 +83,10 @@ describe('small labels', () => {
 
 describe('the Share button', () => {
   it('reads differently in each state', () => {
-    expect(shareButtonText('ready')).toBe('Share result');
-    expect(shareButtonText('sharing')).toBe('Sharing\u2026');
-    expect(shareButtonText('shared')).toBe('Shared');
-    expect(shareButtonText('failed')).toBe('Retry share');
+    expect(shareButtonText('ready')).toBe('Comment result');
+    expect(shareButtonText('sharing')).toBe('Commenting\u2026');
+    expect(shareButtonText('shared')).toBe('Commented');
+    expect(shareButtonText('failed')).toBe('Retry comment');
   });
 
   it('can be tapped only before sharing or after a failure', () => {

@@ -204,9 +204,10 @@ api.get('/gallery', async (c) => {
   return c.json<GalleryResponse>({ status: 'ok', gallery });
 });
 
-// Posts the caller's result as a comment on the post. The client calls this
-// only from the player's own tap on Share, after Reddit's consent check. Like
-// the result itself, it is only for a player who has submitted.
+// Posts the caller's result as their reply to the post's pinned comment. The
+// client calls this only from the player's own tap on "Comment result",
+// after Reddit's consent check. Like the result itself, it is only for a
+// player who has submitted.
 api.post('/share', async (c) => {
   const { userId } = context;
   const current = await currentPost();
@@ -215,7 +216,7 @@ api.post('/share', async (c) => {
   if (!stored) return c.json<ShareResponse>(NOT_SUBMITTED, 403);
   const outcome = await shareResult(current.postId, current.post, stored);
   if (outcome === 'failed') {
-    return c.json<ShareResponse>({ status: 'failed', message: "Couldn't share your result. Try again." }, 502);
+    return c.json<ShareResponse>({ status: 'failed', message: "Couldn't post your comment. Try again." }, 502);
   }
   return c.json<ShareResponse>({ status: outcome });
 });

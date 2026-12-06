@@ -63,10 +63,10 @@ export const wholeRowsEnding = (
 export type ShareState = 'ready' | 'sharing' | 'shared' | 'failed';
 
 const SHARE_BUTTON_TEXT: Record<ShareState, string> = {
-  ready: 'Share result',
-  sharing: 'Sharing\u2026',
-  shared: 'Shared',
-  failed: 'Retry share',
+  ready: 'Comment result',
+  sharing: 'Commenting\u2026',
+  shared: 'Commented',
+  failed: 'Retry comment',
 };
 
 export const shareButtonText = (state: ShareState): string => SHARE_BUTTON_TEXT[state];

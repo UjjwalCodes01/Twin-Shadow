@@ -1,10 +1,10 @@
-// Sharing a result as a comment on the post, and the "Join the community" prompt.
+// Sharing a result as a reply to the post's pinned comment, and the "Join the community" prompt.
 
 import { reddit, redis } from '@devvit/web/server';
 import type { JoinChoice } from '../../shared/api';
 import { namedShareText, shareText } from '../../shared/share';
 import { KEYS } from './keys';
-import type { PostRecord } from './posts';
+import { resultsThread, type PostRecord } from './posts';
 import { buildResult } from './scores';
 import type { StoredSubmission } from './submissions';
 
@@ -13,14 +13,18 @@ export type ShareOutcome = 'shared' | 'already-shared' | 'failed';
 /** Marks a share that has been claimed and whose comment is not recorded yet. */
 const PENDING = 'pending';
 
-const isPostId = (id: string): id is `t3_${string}` => id.startsWith('t3_');
-
 const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 /**
- * Posts the player's result as a comment on the post, once per player per
- * post. Only call it for a player's own tap on Share, and with their own
- * stored record.
+ * Posts the player's result as a comment, once per player per post. Only
+ * call it for a player's own tap on the button, and with their own stored
+ * record.
+ *
+ * The comment is written as the player and is always a reply to the post's
+ * one pinned comment (`resultsThread`), never a comment on the post itself:
+ * results are much alike, and belong together under one comment and out of
+ * the way of the conversation. With no pinned comment to reply to, nothing is
+ * posted.
  *
  * The share is claimed in Redis first, so two requests at once post one
  * comment. If the comment cannot be posted the claim is released and the
@@ -38,20 +42,22 @@ export const shareResult = async (
   let text: string;
   let comment: Awaited<ReturnType<typeof reddit.submitComment>>;
   try {
-    if (!isPostId(postId)) throw new Error(`${postId} is not a post id`);
+    const thread = await resultsThread(postId, post);
+    if (!thread) throw new Error('the post has no pinned comment to reply to');
     const { blocks, par, stars, rarity } = await buildResult(post, stored);
     // Numbers only. The sculpture is an answer and never goes in a comment.
     text = shareText({ number: post.number, blocks, par, stars, rarity });
-    comment = await reddit.submitComment({ id: postId, text, runAs: 'USER' });
+    comment = await reddit.submitComment({ id: thread, text, runAs: 'USER' });
   } catch (error) {
     console.error(`Could not share the result of ${username} on ${postId}: ${error}`);
     await redis.hDel(KEYS.shares(postId), [userId]);
     return 'failed';
   }
 
-  // Reddit can post a comment made "as the user" from the app's account
-  // instead, for example before the app is approved. The comment then would
-  // not say whose result it is, so the player's name is put in front.
+  // The comment is always asked for as the player. Reddit itself writes it
+  // from the app's account while an app version is not yet approved. The
+  // comment then would not say whose result it is, so the player's name is
+  // put in front.
   if (!sameName(comment.authorName, username)) {
     console.warn(`Share comment ${comment.id} was posted as ${comment.authorName}, not ${username}: naming the player`);
     try {

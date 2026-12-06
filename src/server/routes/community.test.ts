@@ -24,7 +24,8 @@ vi.mock('@devvit/web/server', () => devvit);
 
 const { api } = await import('./api');
 const { community } = await import('./community');
-const { createDailyPost, createNextPost, creditText, loadPost } = await import('../core/posts');
+const { createDailyPost, createNextPost, creditText, loadPost, pinnedText, RESULTS_PROMPT } =
+  await import('../core/posts');
 const { WEEKLY_LIMIT } = await import('../core/community');
 
 const FOUR: Size = { w: 4, d: 4, h: 4 };
@@ -558,28 +559,32 @@ describe('the Sunday post', () => {
     expect(Object.keys(devvit.hashContents(KEYS.communityApproved))).toEqual(['cp-0002']);
   });
 
-  it('adds one pinned comment from the app crediting the maker', async () => {
+  it('credits the maker in the post`s one pinned comment, from the app', async () => {
     await approved('ann', A);
     const post = await dailyPost(SUNDAY);
-    expect(devvit.comments).toEqual([
-      { id: 't1_comment1', postId: post.id, text: creditText('ann'), authorName: 'the-app', runAs: 'APP', pinned: true },
+    const text = pinnedText({ userId: 't2_ann', username: 'ann' });
+    // Reddit pins one comment to a post, so the credit and the place for results are the same comment.
+    expect(devvit.comments.filter(({ postId }) => postId === post.id)).toEqual([
+      expect.objectContaining({ parentId: null, text, authorName: 'the-app', runAs: 'APP', pinned: true }),
     ]);
     expect(creditText('ann')).toBe("Today's puzzle was made by u/ann.");
+    expect(text).toBe(`Today's puzzle was made by u/ann.\n\n${RESULTS_PROMPT}`);
   });
 
   it('still makes the post when the comment or the pin fails', async () => {
     await approved('ann', A);
     vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     devvit.setPinningFailing(true);
     const post = await dailyPost(SUNDAY);
     expect((await loadPost(post.id))?.maker?.username).toBe('ann');
-    expect(devvit.comments[0]?.pinned).toBe(false);
+    expect(devvit.comments.filter(({ postId }) => postId === post.id).map(({ pinned }) => pinned)).toEqual([false]);
 
     await approved('bea', C);
     devvit.setCommentsFailing(true);
     const next = await dailyPost('2026-12-13');
     expect((await loadPost(next.id))?.maker?.username).toBe('bea');
-    expect(devvit.comments).toHaveLength(1);
+    expect(devvit.comments.filter(({ postId }) => postId === next.id)).toEqual([]);
   });
 
   it('falls back to the generated tier 3 puzzle when none is approved', async () => {
@@ -591,7 +596,10 @@ describe('the Sunday post', () => {
     expect(record?.puzzle.id).toMatch(/^ts-/);
     expect(record?.puzzle.tier).toBe(3);
     expect(record?.maker).toBeNull();
-    expect(devvit.comments).toEqual([]);
+    // The pinned comment credits nobody.
+    expect(
+      devvit.comments.filter(({ postId }) => postId === post.id).map(({ text, pinned }) => [text, pinned])
+    ).toEqual([[RESULTS_PROMPT, true]]);
   });
 
   it('leaves an approved puzzle alone on every other day, and for an extra post made on Sunday', async () => {

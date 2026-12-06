@@ -13,7 +13,8 @@ const devvit = await vi.hoisted(async () => {
 vi.mock('@devvit/web/server', () => devvit);
 
 const { api } = await import('./api');
-const { createNextPost, loadPost } = await import('../core/posts');
+const { createNextPost, loadPost, resultsThread, RESULTS_PROMPT, STALE_THREAD_CLAIM_MS } =
+  await import('../core/posts');
 
 type Opened = { post: FakePost; puzzle: Puzzle; number: number };
 
@@ -26,6 +27,19 @@ const manualPost = async (): Promise<Opened> => {
   const record = post ? await loadPost(post.id) : null;
   if (!post || !record) throw new Error('No post was created');
   return { post, puzzle: record.puzzle, number: record.number };
+};
+
+/** The comments on posts themselves: each post's one pinned comment, from the app. */
+const pinnedComments = () => devvit.comments.filter(({ parentId }) => parentId === null);
+/** The replies: players' results. */
+const results = () => devvit.comments.filter(({ parentId }) => parentId !== null);
+
+/** A post as one was before posts had a pinned comment: no comment on it, and none on record. */
+const oldPost = async (): Promise<Opened> => {
+  const target = await manualPost();
+  devvit.comments.length = 0;
+  await devvit.redis.hDel(KEYS.resultsThreads, [target.post.id]);
+  return target;
 };
 
 const submitAs = async ({ post }: Opened, name: string, blocks: readonly string[]): Promise<void> => {
@@ -78,7 +92,29 @@ afterEach(() => {
 });
 
 describe('POST /api/share', () => {
-  it('posts one comment on the post, as the player, with the result in it', async () => {
+  it('gives every post one pinned comment from the app, for results to go under', async () => {
+    const target = await manualPost();
+    expect(devvit.comments).toEqual([
+      {
+        id: 't1_comment1',
+        postId: target.post.id,
+        parentId: null,
+        text: RESULTS_PROMPT,
+        authorName: APP_ACCOUNT,
+        runAs: 'APP',
+        pinned: true,
+      },
+    ]);
+    expect(devvit.hashContents(KEYS.resultsThreads)).toEqual({
+      [target.post.id]: 't1_comment1',
+    });
+    expect(RESULTS_PROMPT).toBe(
+      'Solved it? Tap **Comment result** on your result card and it is added here as a reply. ' +
+        'Results are numbers only, never the sculpture.'
+    );
+  });
+
+  it('posts one comment, as the player, as a reply to the pinned comment, with the result in it', async () => {
     const target = await manualPost();
     await solveAs(target, 'ann');
 
@@ -86,15 +122,33 @@ describe('POST /api/share', () => {
     expect(status).toBe(200);
     expect(parsed).toEqual({ status: 'shared' });
     const { par } = target.puzzle;
-    expect(devvit.comments).toEqual([
+    expect(results()).toEqual([
       {
-        id: 't1_comment1',
+        id: 't1_comment2',
         postId: target.post.id,
+        parentId: 't1_comment1',
         text: `Twin Shadows #${target.number}: ${par} blocks, par ${par}, 3 stars. Among the first solvers.`,
         authorName: 'ann',
         runAs: 'USER',
         pinned: false,
       },
+    ]);
+    // Nothing new on the post itself.
+    expect(pinnedComments()).toHaveLength(1);
+  });
+
+  it('never comments on the post itself: every result is under the one pinned comment', async () => {
+    const target = await manualPost();
+    const names = ['ann', 'bea', 'cal', 'dee'];
+    for (const name of names) {
+      await solveAs(target, name);
+      await shareAs(target, name);
+    }
+    expect(results().map(({ parentId, authorName, runAs }) => [parentId, authorName, runAs])).toEqual(
+      names.map((name) => ['t1_comment1', name, 'USER'])
+    );
+    expect(pinnedComments().map(({ id, authorName, pinned }) => [id, authorName, pinned])).toEqual([
+      ['t1_comment1', APP_ACCOUNT, true],
     ]);
   });
 
@@ -106,7 +160,7 @@ describe('POST /api/share', () => {
 
     await shareAs(target, 'a1');
     await shareAs(target, 'bea');
-    expect(devvit.comments.map((comment) => comment.text)).toEqual([
+    expect(results().map((comment) => comment.text)).toEqual([
       `Twin Shadows #${target.number}: ${puzzle.par} blocks, par ${puzzle.par}, 3 stars. Same as 80% of solvers.`,
       `Twin Shadows #${target.number}: ${puzzle.par + 1} blocks, par ${puzzle.par}, 2 stars. Nobody else built this sculpture.`,
     ]);
@@ -118,7 +172,8 @@ describe('POST /api/share', () => {
     await submitAs(target, 'ann', blocks);
     await shareAs(target, 'ann');
 
-    const text = devvit.comments[0]?.text ?? '';
+    const text = results()[0]?.text ?? '';
+    expect(text).not.toBe('');
     expect(text).not.toContain(canonicalSculpture(blocks));
     for (const block of blocks) expect(text).not.toContain(block);
   });
@@ -127,7 +182,7 @@ describe('POST /api/share', () => {
     const target = await manualPost();
     await solveAs(target, 'ann');
     expect((await resultFor(target, 'ann')).shared).toBe(false);
-    expect(devvit.comments).toEqual([]);
+    expect(results()).toEqual([]);
   });
 
   it('shares once per player per post, and says so afterwards', async () => {
@@ -139,8 +194,10 @@ describe('POST /api/share', () => {
     const again = await shareAs(target, 'ann');
     expect(again.status).toBe(200);
     expect(again.parsed).toEqual({ status: 'already-shared' });
-    expect(devvit.comments).toHaveLength(1);
-    expect(devvit.hashContents(KEYS.shares(target.post.id))).toEqual({ t2_ann: 't1_comment1' });
+    expect(results()).toHaveLength(1);
+    expect(devvit.hashContents(KEYS.shares(target.post.id))).toEqual({
+      t2_ann: 't1_comment2',
+    });
   });
 
   it('posts one comment when several requests arrive at the same moment', async () => {
@@ -153,10 +210,10 @@ describe('POST /api/share', () => {
       responses.map(async (response) => parseShareResponse(await response.json())?.status)
     );
     expect(statuses.sort()).toEqual(['already-shared', 'already-shared', 'already-shared', 'shared']);
-    expect(devvit.comments).toHaveLength(1);
+    expect(results()).toHaveLength(1);
   });
 
-  it('lets each player share, and the same player share on another post', async () => {
+  it('lets each player share, and the same player share on another post, each under that post`s own comment', async () => {
     const first = await manualPost();
     await solveAs(first, 'ann');
     await solveAs(first, 'bea');
@@ -167,10 +224,12 @@ describe('POST /api/share', () => {
     expect((await resultFor(second, 'ann')).shared).toBe(false);
     await shareAs(second, 'ann');
 
-    expect(devvit.comments.map(({ postId, authorName }) => [postId, authorName])).toEqual([
-      [first.post.id, 'ann'],
-      [first.post.id, 'bea'],
-      [second.post.id, 'ann'],
+    const threads = devvit.hashContents(KEYS.resultsThreads);
+    expect(threads[first.post.id]).not.toBe(threads[second.post.id]);
+    expect(results().map(({ postId, parentId, authorName }) => [postId, parentId, authorName])).toEqual([
+      [first.post.id, threads[first.post.id], 'ann'],
+      [first.post.id, threads[first.post.id], 'bea'],
+      [second.post.id, threads[second.post.id], 'ann'],
     ]);
   });
 
@@ -181,26 +240,32 @@ describe('POST /api/share', () => {
     devvit.setCommentsFailing(true);
     const failed = await shareAs(target, 'ann');
     expect(failed.status).toBe(502);
-    expect(failed.parsed).toEqual({ status: 'failed', message: "Couldn't share your result. Try again." });
-    expect(devvit.comments).toEqual([]);
+    expect(failed.parsed).toEqual({
+      status: 'failed',
+      message: "Couldn't post your comment. Try again.",
+    });
+    expect(results()).toEqual([]);
     expect(devvit.hashContents(KEYS.shares(target.post.id))).toEqual({});
     expect((await resultFor(target, 'ann')).shared).toBe(false);
 
     devvit.setCommentsFailing(false);
     expect((await shareAs(target, 'ann')).parsed).toEqual({ status: 'shared' });
-    expect(devvit.comments).toHaveLength(1);
+    expect(results()).toHaveLength(1);
   });
 
-  it('names the player in the comment when Reddit posts it from the app`s account', async () => {
+  it('names the player in the reply when Reddit writes it from the app`s account', async () => {
     const target = await manualPost();
     await solveAs(target, 'ann');
     devvit.setCommentsAsApp(true);
 
     expect((await shareAs(target, 'ann')).parsed).toEqual({ status: 'shared' });
     const { par } = target.puzzle;
-    expect(devvit.comments).toHaveLength(1);
-    expect(devvit.comments[0]?.authorName).toBe(APP_ACCOUNT);
-    expect(devvit.comments[0]?.text).toBe(
+    expect(results()).toHaveLength(1);
+    // Asked for as the player all the same, and still a reply.
+    expect(results()[0]?.runAs).toBe('USER');
+    expect(results()[0]?.parentId).toBe('t1_comment1');
+    expect(results()[0]?.authorName).toBe(APP_ACCOUNT);
+    expect(results()[0]?.text).toBe(
       `u/ann: Twin Shadows #${target.number}: ${par} blocks, par ${par}, 3 stars. Among the first solvers.`
     );
   });
@@ -212,8 +277,10 @@ describe('POST /api/share', () => {
     devvit.setCommentEditsFailing(true);
 
     expect((await shareAs(target, 'ann')).parsed).toEqual({ status: 'shared' });
-    expect((await shareAs(target, 'ann')).parsed).toEqual({ status: 'already-shared' });
-    expect(devvit.comments).toHaveLength(1);
+    expect((await shareAs(target, 'ann')).parsed).toEqual({
+      status: 'already-shared',
+    });
+    expect(results()).toHaveLength(1);
   });
 
   it('refuses a player who has not submitted, and a logged-out visitor', async () => {
@@ -223,9 +290,12 @@ describe('POST /api/share', () => {
     for (const name of ['bea', undefined]) {
       const { status, body } = await shareAs(target, name);
       expect(status).toBe(403);
-      expect(body).toEqual({ status: 'not-submitted', message: 'Submit your solution to see the results.' });
+      expect(body).toEqual({
+        status: 'not-submitted',
+        message: 'Submit your solution to see the results.',
+      });
     }
-    expect(devvit.comments).toEqual([]);
+    expect(results()).toEqual([]);
   });
 
   it('answers 404 outside a post that has a puzzle', async () => {
@@ -233,6 +303,84 @@ describe('POST /api/share', () => {
     const response = await api.request('/share', { method: 'POST' });
     expect(response.status).toBe(404);
     expect(devvit.comments).toEqual([]);
+  });
+});
+
+describe('a post with no pinned comment yet', () => {
+  it('gets one, pinned, with the first result, and later results go under the same one', async () => {
+    const target = await oldPost();
+    await solveAs(target, 'ann');
+    await solveAs(target, 'bea');
+    expect(devvit.comments).toEqual([]);
+
+    expect((await shareAs(target, 'ann')).parsed).toEqual({ status: 'shared' });
+    expect((await shareAs(target, 'bea')).parsed).toEqual({ status: 'shared' });
+    expect(
+      pinnedComments().map(({ id, text, authorName, runAs, pinned }) => [id, text, authorName, runAs, pinned])
+    ).toEqual([['t1_comment1', RESULTS_PROMPT, APP_ACCOUNT, 'APP', true]]);
+    expect(results().map(({ parentId, authorName }) => [parentId, authorName])).toEqual([
+      ['t1_comment1', 'ann'],
+      ['t1_comment1', 'bea'],
+    ]);
+  });
+
+  it('gets one comment, not several, when it is asked for many times at the same moment', async () => {
+    const target = await oldPost();
+    const ids = await Promise.all([1, 2, 3, 4].map(() => resultsThread(target.post.id, { maker: null })));
+    // One request makes it; the others are told to come back.
+    expect(ids.filter((id) => id !== null)).toEqual(['t1_comment1']);
+    expect(devvit.comments).toHaveLength(1);
+    expect(await resultsThread(target.post.id, { maker: null })).toBe('t1_comment1');
+    expect(devvit.comments).toHaveLength(1);
+  });
+
+  it('has nothing posted to it when the pinned comment cannot be made, and the player can try again', async () => {
+    const target = await oldPost();
+    await solveAs(target, 'ann');
+    devvit.setCommentsFailing(true);
+
+    const failed = await shareAs(target, 'ann');
+    expect(failed.status).toBe(502);
+    expect(devvit.comments).toEqual([]);
+    expect(devvit.hashContents(KEYS.resultsThreads)).toEqual({});
+    expect(devvit.hashContents(KEYS.shares(target.post.id))).toEqual({});
+
+    devvit.setCommentsFailing(false);
+    expect((await shareAs(target, 'ann')).parsed).toEqual({ status: 'shared' });
+    expect(results().map(({ parentId }) => parentId)).toEqual(['t1_comment1']);
+  });
+
+  it('still has results as replies to the app`s comment when pinning it fails', async () => {
+    const target = await oldPost();
+    await solveAs(target, 'ann');
+    devvit.setPinningFailing(true);
+
+    expect((await shareAs(target, 'ann')).parsed).toEqual({ status: 'shared' });
+    expect(pinnedComments().map(({ id, pinned }) => [id, pinned])).toEqual([['t1_comment1', false]]);
+    expect(results().map(({ parentId, authorName }) => [parentId, authorName])).toEqual([['t1_comment1', 'ann']]);
+  });
+
+  it('waits for a request that is making the comment, and takes over from one that died', async () => {
+    const target = await oldPost();
+    await solveAs(target, 'ann');
+
+    // Another request claimed the comment a moment ago and is still at work.
+    await devvit.redis.hSet(KEYS.resultsThreads, {
+      [target.post.id]: `pending:${Date.now()}`,
+    });
+    expect((await shareAs(target, 'ann')).status).toBe(502);
+    expect(devvit.comments).toEqual([]);
+
+    // The claim is old: whoever made it is gone.
+    const longAgo = Date.now() - STALE_THREAD_CLAIM_MS - 1000;
+    await devvit.redis.hSet(KEYS.resultsThreads, {
+      [target.post.id]: `pending:${longAgo}`,
+    });
+    expect((await shareAs(target, 'ann')).parsed).toEqual({ status: 'shared' });
+    expect(devvit.hashContents(KEYS.resultsThreads)).toEqual({
+      [target.post.id]: 't1_comment1',
+    });
+    expect(results().map(({ parentId }) => parentId)).toEqual(['t1_comment1']);
   });
 });
 

@@ -75,7 +75,7 @@ const playerAllows = async (tap: Event): Promise<boolean> => {
   }
 };
 
-/** Posts the player's result as a comment on the post, after their tap on Share and Reddit's permission. */
+/** Posts the player's result as their reply to the post's pinned comment, after their tap on the button and Reddit's permission. */
 export const shareResult = async (tap: Event): Promise<ActionOutcome> => {
   if (!(await playerAllows(tap))) return 'declined';
   try {

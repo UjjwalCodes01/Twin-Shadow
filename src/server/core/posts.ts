@@ -80,31 +80,89 @@ export const createNextPost = async (kind: PostKind, now: Date = new Date()): Pr
     if (daily !== null) await redis.hSet(KEYS.dailyMakers, { [String(daily)]: maker.userId });
     // What the maker is told when they next open "Make a puzzle".
     await markUsed(community, record.date);
-    await creditMaker(post.id, maker.username);
+  }
+  try {
+    // A bonus at this point: a failure here cannot undo the post, and the
+    // first player to share has it made then.
+    await resultsThread(post.id, record, now.getTime());
+  } catch (error) {
+    console.error(`Could not start the results thread on ${post.id}: ${error}`);
   }
   return { ...record, postId: post.id };
 };
 
-/** The comment that credits a puzzle's maker. Only their username: makers give no other text. */
+/** The line that credits a puzzle's maker. Only their username: makers give no other text. */
 export const creditText = (username: string): string => `Today's puzzle was made by u/${username}.`;
 
+/** What the pinned comment says to players: where shared results go, and what is in them. */
+export const RESULTS_PROMPT =
+  'Solved it? Tap **Comment result** on your result card and it is added here as a reply. ' +
+  'Results are numbers only, never the sculpture.';
+
+/** The whole pinned comment: the maker's credit first, when a player made the puzzle. */
+export const pinnedText = (maker: Maker | null): string =>
+  maker ? `${creditText(maker.username)}\n\n${RESULTS_PROMPT}` : RESULTS_PROMPT;
+
+const THREAD_PENDING = 'pending:';
+
+/** A claim on a post's pinned comment that has sat this long without one is treated as abandoned. */
+export const STALE_THREAD_CLAIM_MS = 30 * 1000;
+
+const isPostId = (id: string): id is `t3_${string}` => id.startsWith('t3_');
+const isCommentId = (id: string): id is `t1_${string}` => id.startsWith('t1_');
+
 /**
- * Adds one comment from the app's account crediting the maker, and pins it.
- * A bonus: it never throws, so a failure here cannot undo the post.
+ * The id of a post's one pinned comment, which players' shared results are
+ * replies to. Made from the app's account when the post is created, and here
+ * for a post that has none: one from before there were any, or one whose
+ * comment failed. Reddit pins one comment to a post, so the maker's credit
+ * is part of the same comment.
+ *
+ * Returns null when the comment cannot be made, or another request is making
+ * it at this moment. The making is claimed in Redis first, so two requests at
+ * once make one comment.
  */
-const creditMaker = async (postId: string, username: string): Promise<void> => {
-  try {
-    if (!postId.startsWith('t3_')) return;
-    const comment = await reddit.submitComment({ id: `t3_${postId.slice(3)}`, text: creditText(username) });
-    try {
-      // Distinguished as a moderator and stuck to the top of the comments.
-      await comment.distinguish(true);
-    } catch (error) {
-      console.warn(`Could not pin the credit comment on ${postId}: ${error}`);
-    }
-  } catch (error) {
-    console.error(`Could not credit ${username} on ${postId}: ${error}`);
+export const resultsThread = async (
+  postId: string,
+  post: Pick<PostRecord, 'maker'>,
+  now: number = Date.now()
+): Promise<`t1_${string}` | null> => {
+  if (!isPostId(postId)) return null;
+  const claim = `${THREAD_PENDING}${now}`;
+  // hSetNX writes only when the field is new: of two requests at once, one gets 1.
+  if ((await redis.hSetNX(KEYS.resultsThreads, postId, claim)) !== 1) {
+    const current = await redis.hGet(KEYS.resultsThreads, postId);
+    if (current === undefined) return null;
+    if (isCommentId(current)) return current;
+    // A fresh claim belongs to a request still at work. (A claim with no
+    // readable time counts as stale.) A stale one was left by a request that
+    // died, and is taken over.
+    if (now - Number(current.slice(THREAD_PENDING.length)) <= STALE_THREAD_CLAIM_MS) return null;
+    await redis.hSet(KEYS.resultsThreads, { [postId]: claim });
   }
+
+  let comment: Awaited<ReturnType<typeof reddit.submitComment>>;
+  try {
+    comment = await reddit.submitComment({
+      id: postId,
+      text: pinnedText(post.maker),
+      runAs: 'APP',
+    });
+  } catch (error) {
+    console.error(`Could not make the results thread on ${postId}: ${error}`);
+    // Released so the next request can try, unless the claim is no longer ours.
+    if ((await redis.hGet(KEYS.resultsThreads, postId)) === claim) await redis.hDel(KEYS.resultsThreads, [postId]);
+    return null;
+  }
+  try {
+    // Distinguished as a moderator and stuck to the top of the comments.
+    await comment.distinguish(true);
+  } catch (error) {
+    // Still the one comment results are replies to, only not at the top.
+    console.warn(`Could not pin the results thread on ${postId}: ${error}`);
+  }
+  await redis.hSet(KEYS.resultsThreads, { [postId]: comment.id });
+  return comment.id;
 };
 
 /** The saved record of a post, or null for a post this app version did not create. */

@@ -87,6 +87,13 @@ export const KEYS = {
   shares: (postId: string): string => `post:${postId}:shares`,
 
   /**
+   * Hash, post id -> the id of the post's one pinned comment, written by the
+   * app, which players' shared results are replies to. Holds 'pending:<ms>'
+   * while that comment is being made.
+   */
+  resultsThreads: 'posts:results-threads',
+
+  /**
    * Hash, user id -> 'joined', 'dismissed' or 'visited': the player's answer
    * to the "Join the community" prompt. 'visited' is a player sent to the
    * community's page to join there, when Reddit would not let the app do it.

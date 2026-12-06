@@ -16,7 +16,10 @@ export type FakePost = { id: string; title: string; postData: Record<string, unk
 /** A comment as the fake Reddit holds it. `authorName` is who Reddit says wrote it. */
 export type FakeComment = {
   id: string;
+  /** The post the comment is on, whether it is a reply or not. */
   postId: string;
+  /** The comment it is a reply to, or null for a comment on the post itself. */
+  parentId: string | null;
   text: string;
   authorName: string;
   runAs: 'USER' | 'APP';
@@ -173,9 +176,12 @@ export const createFakeDevvit = () => {
     }> => {
       if (failComments) throw new Error('Comments are unavailable');
       const runAs = options.runAs ?? 'APP';
+      const parent = options.id.startsWith('t1_') ? comments.find(({ id }) => id === options.id) : undefined;
+      if (options.id.startsWith('t1_') && !parent) throw new Error(`There is no comment ${options.id} to reply to`);
       const comment: FakeComment = {
         id: `t1_comment${comments.length + 1}`,
-        postId: options.id,
+        postId: parent ? parent.postId : options.id,
+        parentId: parent ? parent.id : null,
         text: options.text,
         authorName: runAs === 'USER' && !commentsAsApp ? (context.username ?? 'unknown') : APP_ACCOUNT,
         runAs,
@@ -191,6 +197,10 @@ export const createFakeDevvit = () => {
         },
         distinguish: async (makeSticky?: boolean): Promise<void> => {
           if (failPinning) throw new Error('Pinning is unavailable');
+          // Reddit pins one comment to a post: pinning another takes the first one's place.
+          if (makeSticky === true) {
+            for (const other of comments) if (other.postId === comment.postId) other.pinned = false;
+          }
           comment.pinned = makeSticky === true;
         },
       };
